@@ -39,7 +39,7 @@ final class StudioVehicle extends JPanel {
         r.add(new JLabel("  固体伝搬・空気透過は「車内外の響き」で調整。"));
         JPanel foot=new JPanel(new GridLayout(3,1));
         foot.add(new JLabel("  電動機2台に同じPWMを供給します。第2電動機を 0% にすると1台の音を確認できます。"));
-        foot.add(new JLabel("  「車内外の響き」で筐体・台車・床板の共振を、「共通 PWM」で鉄心径・減衰・音の広がりを調整できます。"));
+        foot.add(new JLabel("  「車内外の響き」で筐体・台車・床板の共振を、「電磁加振・構造」で鉄心径・減衰・音の広がりを調整できます。"));
         foot.add(new JLabel("  C キーで車内外を切替。モデル変更や位置調整の比較には、停止してから「先頭へ」を使ってください。"));
         add(foot,"South");
         s.loads.add(()->{

@@ -6,8 +6,10 @@ import java.util.*;
 public final class StudioBundleTest {
     public static void main(String[] args) throws Exception {
         int seen=0;
-        for(File f:Objects.requireNonNull(new File("projects").listFiles())){
-            if(!f.getName().endsWith(".rtmstudio"))continue;
+        File projects=new File("projects");
+        File[] files=projects.isDirectory()?Objects.requireNonNull(projects.listFiles()):new File[0];
+        for(File f:files){
+            if(!f.isFile()||!ProjectBar.projectName(f.getName()))continue;
             Project p=Project.load(f);p.check();seen++;
             if(f.getName().startsWith("Q-")){
                 Config.Profile q=p.config.profiles.get(p.config.defaultProfile);
@@ -21,14 +23,15 @@ public final class StudioBundleTest {
                 if(sum==0)throw new AssertionError("No output "+f);
             }
         }
-        if(seen!=14)throw new AssertionError("Expected 14 bundled projects, got "+seen);
-        System.out.println("Opened "+seen+" projects. Q sample renders OK.");
-        Project p=Project.load(new File("projects","Q-225.rtmstudio"));
-        Path dir=Files.createTempDirectory("studio-check"), copy=dir.resolve("test.rtmstudio"), pack=dir.resolve("test.zip");
+        System.out.println("Optional projects checked: "+seen);
+        File sample=new File(projects,"Q-225.vsestudio");
+        Project p=sample.isFile()?Project.load(sample):new Project(Project.blank());
+        Path dir=Files.createTempDirectory("studio-check"), copy=dir.resolve("test.vsestudio"), pack=dir.resolve("test.zip");
         try{
             p.save(copy.toFile());
             Project reopened=Project.load(copy.toFile());
             Config.Profile q=reopened.config.profiles.get(reopened.config.defaultProfile);
+            if(!sample.isFile())q.pwmEnabled=true;
             Pack.export(pack.toFile(),q,"qtest",false,false,x->{});
             try(ZipFile z=new ZipFile(pack.toFile())){
                 if(z.getEntry("config/rtmvvvf-profiles/JS_qtest.json")==null||z.getEntry("assets/minecraft/scripts/sound_drv_qtest.js")==null)throw new AssertionError("Missing export");

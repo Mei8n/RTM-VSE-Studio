@@ -88,16 +88,16 @@ final class Samples {
         int limit=ir?Response.MAX*Dsp.N:SR*60;
         float[] raw;
         if(file.getName().toLowerCase(Locale.ROOT).endsWith(".ogg")){
-            File local=new File("ffmpeg.exe");
-            String cmd=local.isFile()?local.getAbsolutePath():"ffmpeg";
+            String cmd=StudioChildren.ffmpeg();
             Process proc;
             try{
-                proc=new ProcessBuilder(cmd,"-nostdin","-loglevel","error","-f","ogg","-i",file.getAbsolutePath(),"-vn","-t",ir?"0.3":"60","-ac","1","-ar","48000","-f","s16le","pipe:1").redirectError(ProcessBuilder.Redirect.INHERIT).start();
+                proc=StudioChildren.start(new ProcessBuilder(cmd,"-nostdin","-loglevel","error","-f","ogg","-i",file.getAbsolutePath(),"-vn","-t",ir?"0.3":"60","-ac","1","-ar","48000","-f","s16le","pipe:1").redirectError(ProcessBuilder.Redirect.INHERIT));
             }catch(IOException e){throw new IOException("OGG の読込には FFmpeg が必要です。PCM WAV は直接開けます。");}
+            java.util.concurrent.ScheduledFuture<?> timeout=StudioChildren.limit(proc,12);
             try(InputStream stream=proc.getInputStream()){
                 raw=read(stream,limit);
                 if(!proc.waitFor(8,TimeUnit.SECONDS)||proc.exitValue()!=0)throw new IOException("OGG を読み込めません");
-            }finally{proc.destroyForcibly();}
+            }finally{timeout.cancel(false);StudioChildren.finish(proc);}
         }else{
             try(AudioInputStream stream=AudioSystem.getAudioInputStream(file);
                 AudioInputStream pcm=AudioSystem.getAudioInputStream(mono,stream)){raw=read(pcm,limit);}

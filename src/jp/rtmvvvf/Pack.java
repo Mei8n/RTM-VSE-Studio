@@ -38,7 +38,7 @@ final class Pack {
     }
     static Loops render(Config.Profile original,Consumer<String> status,boolean cabin){
         if(original.motor==Motor.Kind.OFF)throw new IllegalArgumentException("モーター形式を選択してください");
-        Config.Profile p=copy(original);p.motorEnabled=true;p.motorGain=1;
+        Config.Profile p=copy(original);p.motorEnabled=true;p.motorGain=1;p.motorLift=0;
         Loops loops=new Loops(Loops.count(p.autoTop),p.motorName());
         for(int i=0;i<loops.count;i++){
             int speed=Loops.REF[i];status.accept(speed+" km/h を合成中");
@@ -123,6 +123,9 @@ final class Pack {
         }
     }
     static String js(String key,String domain,int[] speeds,double gain,double brakeCut,boolean full,double clipRef,double clipGain,double lagMs){
+        return js(key,domain,speeds,gain,brakeCut,full,clipRef,clipGain,lagMs,.28);
+    }
+    static String js(String key,String domain,int[] speeds,double gain,double brakeCut,boolean full,double clipRef,double clipGain,double lagMs,double lift){
         String f="drive_"+domain;
         String s="var "+f+"_state=new java.util.WeakHashMap();\nvar "+f+"_api=null;\ntry { "+f+"_api=Java.type('jp.rtmvvvf.VVVF'); } catch(err) { print('[Drive] MOD unavailable: '+err); }\n"
             +"function "+f+"(su) {\n"
@@ -130,7 +133,7 @@ final class Pack {
         if(speeds.length>0||clipRef>0){
             s+="  var speed=Math.abs(Number(su.getSpeed())), notch=Number(su.getNotch()), domain='"+domain+"';\n"
                +"  if(!isFinite(speed))speed=0;\n"
-               +"  var ref="+Arrays.toString(speeds)+", count=ref.length, gain="+gain+", full="+full+", cut="+brakeCut+";\n"
+               +"  var ref="+Arrays.toString(speeds)+", count=ref.length, gain="+gain+", lift="+lift+", full="+full+", cut="+brakeCut+";\n"
                +"  var clipRef="+clipRef+", clipGain="+clipGain+", RECORD="+Drive.RECORD+";\n"
                +"  var lagMs="+lagMs+",dt=50,memory="+f+"_state.get(su);\n"
                +"  if(memory==null){memory=Java.to([-1,0],'double[]');"+f+"_state.put(su,memory); }\n"
@@ -147,17 +150,17 @@ final class Pack {
     static boolean encode(byte[] raw,ZipOutputStream z,String dest)throws Exception{
         Path temp=Files.createTempFile("drive",".ogg");
         try{
-            File local=new File("ffmpeg.exe");
             Process pr;
             try{
-                pr=new ProcessBuilder(local.isFile()?local.getAbsolutePath():"ffmpeg","-y","-v","error","-f","wav","-i","pipe:0","-c:a","libvorbis","-q:a","6",temp.toString())
-                    .redirectError(ProcessBuilder.Redirect.INHERIT).start();
+                pr=StudioChildren.start(new ProcessBuilder(StudioChildren.ffmpeg(),"-y","-v","error","-f","wav","-i","pipe:0","-c:a","libvorbis","-q:a","6",temp.toString())
+                    .redirectError(ProcessBuilder.Redirect.INHERIT));
             }catch(IOException e){return false;}
+            java.util.concurrent.ScheduledFuture<?> timeout=StudioChildren.limit(pr,20);
             try{
                 try(OutputStream pipe=pr.getOutputStream()){pipe.write(raw);}
                 if(!pr.waitFor(15,TimeUnit.SECONDS)||pr.exitValue()!=0)return false;
                 put(z,dest,Files.readAllBytes(temp));return true;
-            }finally{pr.destroyForcibly();}
+            }finally{timeout.cancel(false);StudioChildren.finish(pr);}
         }finally{Files.deleteIfExists(temp);}
     }
     static boolean export(File file,Config.Profile p,String tag,boolean ogg,boolean withAux,Consumer<String> status)throws Exception{
@@ -166,70 +169,62 @@ final class Pack {
         boolean live=p.motorOn()&&!ogg;
         final boolean isolate=p.field.enabled&&(p.field.isolated()||p.field.bands[3].mute);
         final boolean aux=withAux&&!isolate;
-        boolean withClip=!isolate&&p.clipOn&&p.hasLoop();
         // Pre-existing recordings cannot be unmixed. Never leak them into isolated exports.
         boolean bankAllowed=!isolate||(!p.baked()&&p.field.bands[3].solo&&!p.field.bands[3].mute);
         Loops m=ogg&&bankAllowed&&p.motorOn()?(p.useLoops&&p.loops!=null?p.loops:render(p,status)):null;
-        if(!p.pwmEnabled&&!live&&m==null&&!withClip&&p.cp==null&&p.joint==null)throw new IllegalArgumentException("再生する音源を選択してください");
-        Config.Profile q=copy(p);q.motorEnabled=live;q.reference="";q.clipOn=false;
+        if(!p.pwmEnabled&&!live&&m==null)throw new IllegalArgumentException("再生する音源を選択してください");
+        Config.Profile q=copy(p);
+        // Keep the MOD profile readable by 0.9.x validators. Studio gains stay intact.
+        q.pwmGain=Math.min(2,q.pwmGain);q.motorGain=Math.min(2,q.motorGain);q.motorLift=Math.min(1,q.motorLift);
+        q.motorEnabled=live;q.reference="";q.clipOn=false;
         String call="drive_"+domain+"(su);";
-        String body=js(key,domain,m==null?new int[0]:Arrays.copyOf(Loops.REF,m.count),p.motorGain,p.brakeLow,p.fullElectric,withClip?p.clipKmh:0,p.clipGain,p.lagMs);
+        String body=js(key,domain,m==null?new int[0]:Arrays.copyOf(Loops.REF,m.count),p.motorGain,p.brakeLow,p.fullElectric,0,0,p.lagMs,p.motorLift);
         final String auxFn="aux_"+domain;
-        final boolean cp=!isolate&&p.cp!=null,joint=!isolate&&p.joint!=null;
         final String auxBody=aux?"function "+auxFn+"(su){\n"
             +"  var v=Math.abs(Number(su.getSpeed()));\n"
             +"  var run=Math.min(0.75,Math.max(0,(v-3)/110));\n"
             +"  var tunnel=run>0&&su.inTunnel();\n"
             +"  if (run>0&&!tunnel)su.playSound('rtm','train.223_run',run,1.0);else su.stopSound('rtm','train.223_run');\n"
             +"  if (tunnel)su.playSound('rtm','train.223_run_tunnel',run,1.0);else su.stopSound('rtm','train.223_run_tunnel');\n"
-            +(!cp?"  if(su.isComplessorActive())su.playSound('rtm','train.313_cp',0.62,1.0);else su.stopSound('rtm','train.313_cp');\n":"")+"}\n" : "";
-        String cpBody=cp?"function cp_"+domain+"(su){\n  if(su.isComplessorActive()&&"+p.cpVol+">0)su.playSound('"+domain+"','cp',"+p.cpVol+",1.0);else su.stopSound('"+domain+"','cp');\n}\n":"";
-        String invoke=call+(aux?" "+auxFn+"(su);":"")+(cp?" cp_"+domain+"(su);":"");
+            +"  if(su.isComplessorActive())su.playSound('rtm','train.313_cp',0.62,1.0);else su.stopSound('rtm','train.313_cp');\n}\n" : "";
+        String invoke=call+(aux?" "+auxFn+"(su);":"");
         String script="scripts/sound_"+domain+".js",root="assets/"+domain+"/";
         boolean[] converted={true};
         save(file,z->{
-            text(z,"assets/minecraft/"+script,body+auxBody+cpBody+"\nfunction onUpdate(su){\n    "+invoke+"\n}\n");
-            text(z,"merge.txt","/* Add inside your existing onUpdate(su): "+invoke+" */\n"+body+auxBody+cpBody);
+            text(z,"assets/minecraft/"+script,body+auxBody+"\nfunction onUpdate(su){\n    "+invoke+"\n}\n");
+            text(z,"merge.txt","/* Add inside your existing onUpdate(su): "+invoke+" */\n"+body+auxBody);
             Map<String,Object> vehicle=new LinkedHashMap<>();vehicle.put("soundScriptPath",script);
-            if(joint){
-                vehicle.put("muteJointSound",false);
-                vehicle.put("sound_Joint",domain+":joint");vehicle.put("sound_JointReverb",domain+":joint");
-            }
             text(z,"vehicle-fragment.json",Config.G.toJson(vehicle));
-            text(z,"config/rtmvvvf-profiles/"+key+".json",Config.G.toJson(q));
+            com.google.gson.JsonObject settings=Config.G.toJsonTree(q).getAsJsonObject();
+            for(String legacy:new String[]{"jointVol","jointM","cpVol"})settings.remove(legacy);
+            text(z,"config/rtmvvvf-profiles/"+key+".json",Config.G.toJson(settings));
             if(m!=null)bank(z,m);
-            if(withClip)put(z,"wav/recorded.wav",wave(p.clip));
-            if(m!=null||withClip||joint||cp){
+            if(m!=null){
                 Map<String,Object> events=new LinkedHashMap<>();
                 Map<String,float[]> sounds=new LinkedHashMap<>();
                 if(m!=null)for(int j=0;j<m.count*3;j++)sounds.put(id(j/3,j%3),m.get(j/3,j%3));
-                if(withClip)sounds.put("recorded",p.clip);
-                if(joint){
-                    float[] x=p.joint.clone();for(int i=0;i<x.length;i++)x[i]*=p.jointVol;
-                    sounds.put("joint",x);
-                }
-                if(cp)sounds.put("cp",p.cp);
                 for(String id:sounds.keySet()){
                     status.accept("OGG  "+id);
                     byte[] data=wave(sounds.get(id));
-                    if(id.equals("joint")||id.equals("cp"))put(z,"wav/"+id+".wav",data);
                     if(converted[0])converted[0]=encode(data,z,root+"sounds/"+id+".ogg");
                     Map<String,Object> event=new LinkedHashMap<>();event.put("category","neutral");event.put("sounds",new String[]{id});events.put(id,event);
                 }
                 text(z,root+"sounds.json",Config.G.toJson(events));
                 if(!converted[0])text(z,"convert.cmd","@echo off\r\nsetlocal\r\ncd /d \"%~dp0\"\r\nif not exist assets\\"+domain+"\\sounds mkdir assets\\"+domain+"\\sounds\r\nfor %%F in (wav\\*.wav) do (\r\n  ffmpeg -v error -y -i \"%%F\" -c:a libvorbis -q:a 6 \"assets\\"+domain+"\\sounds\\%%~nF.ogg\" || exit /b 1\r\n)\r\necho Done\r\npause\r\n");
             }
-            text(z,"README.txt","\ufeffRTM-VSE Studio 0.9.5  /  "+key+"\r\n"
+            text(z,"README.txt","\ufeffRTM-VSE Studio 0.10.2-fix1  /  "+key+"\r\n"
+                +"車外の加振補正とホーム反射、最終段のピーク制御は Studio 用です。RTM の OGG 各音源は最大 100% です。\r\n"
+                +(p.pwmGain>2||p.motorGain>2||p.motorLift>1?"MOD 設定の上限は VVVF 200%、モーター 200%、中高速の増量 100% です。\r\n":"")
+                +(q.startTone>0||q.startHoldSec>0?"停車力行の保持時間と追加音は Studio 試聴専用です。MOD 0.9.5 では反映されません。\r\n":"")
+                +(q.advancedSpread()?"ビブラート・可変拡散幅の再現には対応版 MOD が必要です。0.9.5 では開始幅のランダム変調になります。\r\n":"")
                 +(converted[0]?"":"先に FFmpeg を用意して展開先で convert.cmd を実行してください。\r\n")
                 +"クライアントの mods に RTM-VSE-1.7.10-0.9.5.jar を入れ、config をインスタンス直下へ統合します。\r\n"
                 +"assets は車両パック直下へ統合。車両 JSON に \"soundScriptPath\": \""+script+"\" を指定します。\r\n"
                 +"既存の補機音などを残す場合は元のパスを維持し、merge.txt の関数と変数を関数の外に追記、既存の onUpdate(su) の先頭に "+invoke+" を追加します。二重の駆動音は外してください。\r\n"
                 +"既存ファイルの上書きに注意。同じ識別名は同じ設定を指します。ゲームを再起動して反映します。\r\n"
-                +(joint?"車両 JSON に vehicle-fragment.json の muteJointSound・sound_Joint・sound_JointReverb も反映してください。\r\n":"")
-                +(cp?"CP は持込音源。元の JS の CP ループを外してください。\r\n":"")
                 +"RTM 磁励音の聴点　"+(q.modal.rtmExterior?"車外固定":"乗車状態・視点に連動")+"\r\n"
                 +"RTM 標準の転動音 "+(aux?"ON":"OFF")+"\r\n"
-                +"PWM "+(q.pwmEnabled?"MOD":"OFF")+" / モーター "+(live?"MOD":m!=null?"OGG":"OFF")+" / 追加素材 "+(withClip?"OGG":"OFF")+"\r\n");
+                +"PWM "+(q.pwmEnabled?"MOD":"OFF")+" / モーター "+(live?"MOD":m!=null?"OGG":"OFF")+"\r\n");
         });
         return converted[0];
     }

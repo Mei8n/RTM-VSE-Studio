@@ -3,7 +3,7 @@ import argparse, os, re, shutil, subprocess, tempfile, zipfile
 from pathlib import Path
 
 ROOT=Path(__file__).resolve().parent
-JAR='RTM-VSE-Studio-0.9.5.jar'
+JAR='RTM-VSE-Studio.jar'
 
 def compile_java(dst,classpath,files):
     compiler=['javac'] if shutil.which('javac') else ['java','-m','jdk.compiler/com.sun.tools.javac.Main']
@@ -14,14 +14,14 @@ def control_js():
     java=Path('src/jp/rtmvvvf/Drive.java').read_text(encoding='utf-8')
     body=java.split('// BEGIN CONTROL')[1].split('// END CONTROL')[0]
     helpers=''
-    for k in ('limit','play'):
+    for k in ('limit','play','motorScale'):
         m=re.search(r'static (?:double|boolean) ('+k+r'\(.*?\)\{[^}]*\})',java)
-        helpers+='  function '+m[1].replace('double ','')+'\n'
+        helpers+='  function '+m[1].replace('double t=', 'var t=').replace('double ','')+'\n'
     return helpers+re.sub(r'\b(double|int) ', 'var ',body).rstrip()+'\n'
 
 def package(classes,path):
     with zipfile.ZipFile(path,'w',zipfile.ZIP_DEFLATED) as z:
-        z.writestr('META-INF/MANIFEST.MF','Manifest-Version: 1.0\r\nMain-Class: jp.rtmvvvf.Studio\r\nImplementation-Title: RTM-VSE Studio\r\nImplementation-Version: 0.9.5\r\n\r\n')
+        z.writestr('META-INF/MANIFEST.MF','Manifest-Version: 1.0\r\nMain-Class: jp.rtmvvvf.Studio\r\nImplementation-Title: RTM-VSE Studio\r\nImplementation-Version: 0.10.2-fix1\r\n\r\n')
         for p in sorted(classes.rglob('*.class')):
             if p.read_bytes()[6:8]!=bytes([0,52]):raise ValueError('not a Java 8 class: '+str(p))
             z.write(p,p.relative_to(classes).as_posix())
@@ -48,7 +48,10 @@ def main():
             tests=tmp/'tests';tests.mkdir()
             compile_java(tests,staged,sorted(Path('tests').rglob('*.java')))
             cp=os.pathsep.join([str(staged),str(tests)])
-            for app,params in [('ProjectOpenTest',[str(tmp.resolve())]),('StudioBundleTest',[]),('SyncQTest',['check'])]:
+            checks=[('FileDialogTest',[]),('Studio102Test',[]),('HeldStartTest',[]),('ProjectOpenTest',[str(tmp.resolve())]),('StudioBundleTest',[]),('Studio101Test',[]),('LegacyMediaTest',[]),('RevisionTest',[])]
+            if Path('projects/Q-225.vsestudio').is_file():
+                checks.append(('SyncQTest',['check']))
+            for app,params in checks:
                 subprocess.run(['java','-Djava.awt.headless=true','-cp',cp,'jp.rtmvvvf.'+app]+params,check=True)
         os.replace(staged,JAR)
     print('Built '+JAR)

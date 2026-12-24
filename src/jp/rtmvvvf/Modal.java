@@ -11,8 +11,8 @@ import static jp.rtmvvvf.Config.checkRange;
 final class Modal {
     static final class Settings {
         boolean enabled,vehicle;
-        boolean exteriorFX, syncBody, rtmExterior;
-        double syncFill=.50;
+        boolean exteriorFX, syncBody, rtmExterior, syncRoomBoost;
+        double syncFill=.50,platform=.62,roofM=4.8,detail=.65;
         double paths=.50,motion=.38,hall=.34,rt60=.49;
         double pair=.60, variance=.012, spacing=2.15, height=.49, ground=.65,
                screen=.42, link=.58, seat=.24, decay=.23, lining=.68;
@@ -21,6 +21,7 @@ final class Modal {
         double diameter=440,stiffness=1,damping=1,eccentricity=.045,slot=.85,mixing=.8,
                isolation=1, hf=1, output=1, rated=56, diffuse=.32;
         void check(){
+            checkRange(platform,0,1);checkRange(roofM,3.4,9);checkRange(detail,0,1);
             checkRange(syncFill,0,1);checkRange(paths,0,1);checkRange(motion,0,1);checkRange(hall,0,1);checkRange(rt60,.10,1.2);
             checkRange(pair,0,1);checkRange(variance,0,.04);checkRange(spacing,1.4,3);
             checkRange(height,.25,.83);checkRange(ground,0,1);checkRange(screen,0,1);
@@ -93,6 +94,7 @@ final class Modal {
     // drive. Gains move on the structural branches, not on final PCM.
     void spectrum(double carrier,double f,boolean three){
         double base=carrier>0?carrier:Math.max(1,6*f);
+        targetOrder=smooth((base/Math.max(1,f)-14)/21);
         double pivot=Math.max(base*(three?4.7:3.15),6*f);
         double x=pivot/(s.upperHz*scale);
         double y=pivot/(1.46*s.shellHz*scale);
@@ -117,6 +119,11 @@ final class Modal {
         radiators[k].tune(clamp(hz,70,9700));
         poles[k].tune(clamp(hz,70,9700),clamp(q/m.damping,1,60));
     }
+    // Additional exterior radiation only. Excite a support and two
+    // split shell modes independently, using the actual three-phase force.
+    final Radiation.Mode footPath=new Radiation.Mode(),shellPath=new Radiation.Mode(),
+        ribPath=new Radiation.Mode(),lipPath=new Radiation.Mode();
+    double fineLevel,highOrder,targetOrder;
     void set(Config.Profile p){
         m=p.modal;s=p.radiation;
         induction=p.field.im(p);
@@ -135,6 +142,10 @@ final class Modal {
         mode(12,1.83*s.panelHz,5.5);mode(13,.355*shell,8*q);
         mode(14,.347*shell,7.8*q);mode(15,.736*shell,11*q);
         if(m.vehicle)train.configure(m,s,scale);
+        footPath.tune(clamp(shell*.36,85,3000),clamp(6*q/m.damping,1,35));
+        shellPath.tune(clamp(shell*.81,180,5500),clamp(11*q/m.damping,1,40));
+        ribPath.tune(clamp(upper*.67,600,8500),clamp(9*q/m.damping,1,40));
+        lipPath.tune(clamp(upper*1.13,750,9800),clamp(7*q/m.damping,1,35));
         mount.set(0,clamp(1270/m.isolation,400,4200),.72,0);
         leak.set(0,clamp(2750/Math.sqrt(m.isolation),800,6200),.69,0);
     }
@@ -198,7 +209,18 @@ final class Modal {
             double out=train.run(f0,f2,f4,t,1+intensity*(midGain-1),1+intensity*(upperGain-1),
                                  cabin,ci,co,intensity);
             side=train.side;
-            return out;
+            fineLevel+=.0016*(m.detail-fineLevel);
+            highOrder+=.001*(targetOrder-highOrder);
+            double drive=smooth(modulation);
+            double shoe=footPath.run(t+.32*f0);
+            double cover=shellPath.run(f2+(.16+.42*drive)*f0-.21*t);
+            double ribs=ribPath.run(f4-.27*f2+(.22+.28*drive)*t);
+            double lip=lipPath.run(f0-.24*f4);
+            double amount=(1-cabin)*fineLevel*co*m.output*s.shellGain;
+            double high=m.hf*s.upper*(.6+drive*.5);
+            double pressure=(1.32-.62*drive)*shoe+(1.15+highOrder)*cover+high*(1.32*ribs+1.56*lip);
+            side+=amount*(.21*cover-.33*high*ribs);
+            return out+amount*pressure;
         }
         double breathing=1.04*at(0,f0)+1.02*at(1,f0);
         double ellipse=low.apply(1.75*at(2,f2+.19*f0)+1.15*at(3,f2-.12*t+.11*f0)+.95*at(4,f2));

@@ -2,7 +2,6 @@ package jp.rtmvvvf;
 import java.awt.*;
 import java.io.*;
 import javax.swing.*;
-import javax.swing.filechooser.FileNameExtensionFilter;
 import static jp.rtmvvvf.Config.*;
 
 final class ProjectBar extends JPanel {
@@ -20,20 +19,10 @@ final class ProjectBar extends JPanel {
         folder.setToolTipText("projects フォルダをエクスプローラーで開く");
         folder.addActionListener(e->openProjectsFolder());
         left.add(fresh);left.add(open);left.add(save);left.add(other);left.add(folder);
-        JButton duplicate=new JButton("音色を複製");
-        right.add(duplicate);right.add(reset);add(left,"West");add(title);add(right,"East");
+        right.add(reset);add(left,"West");add(title);add(right,"East");
         title.setForeground(new Color(22,76,86));title.setPreferredSize(new Dimension(120,28));
         fresh.addActionListener(e->{if(replaceOK())install(new Project(Project.blank()),null);});
         open.addActionListener(e->run(false,false));save.addActionListener(e->run(true,false));other.addActionListener(e->run(true,true));
-        duplicate.addActionListener(e->{
-            String name=JOptionPane.showInputDialog(this,"新しい音色名",s.cfg.defaultProfile+" コピー");
-            if(name==null)return;
-            name=name.trim();
-            if(name.isEmpty()||s.cfg.profiles.containsKey(name)||s.templates.profiles.containsKey(name)){
-                JOptionPane.showMessageDialog(this,"重複しない音色名を入力してください。");return;
-            }
-            duplicate(name);
-        });
         reset.addActionListener(e->{
             if(JOptionPane.showConfirmDialog(this,"現在の音色を初期値に戻しますか？ この音色の素材も外れます。","初期化",JOptionPane.YES_NO_OPTION)==0)
                 resetTone();
@@ -41,7 +30,7 @@ final class ProjectBar extends JPanel {
         shortcut("ctrl S",save);shortcut("ctrl shift S",other);shortcut("ctrl O",open);shortcut("ctrl N",fresh);
     }
     void shortcut(String key,JButton b){
-        registerKeyboardAction(e->{if(!busy){b.requestFocusInWindow();SwingUtilities.invokeLater(()->b.doClick(0));}},
+        registerKeyboardAction(e->{if(!busy&&!StudioFiles.choosing()){b.requestFocusInWindow();SwingUtilities.invokeLater(()->{if(!busy&&!StudioFiles.choosing())b.doClick(0);});}},
             KeyStroke.getKeyStroke(key),JComponent.WHEN_IN_FOCUSED_WINDOW);
     }
     void duplicate(String name){
@@ -70,14 +59,14 @@ final class ProjectBar extends JPanel {
         file=f;title.setText(f==null?"無題":f.getName());title.setToolTipText(f==null?null:f.getAbsolutePath());saved=fingerprint();
     }
     boolean ready(){
-        if(busy)return false;
+        if(busy||StudioFiles.choosing())return false;
         if(imports>0||!s.unison.isEnabled()){
             JOptionPane.showMessageDialog(s,"素材の生成・読込が終わってからお試しください。");return false;
         }
         return true;
     }
     boolean replaceOK(){
-        if(!ready())return false;
+        if(!ready()||!s.power.finish()||!s.brake.finish())return false;
         if(fingerprint().equals(saved))return true;
         int action=JOptionPane.showOptionDialog(s,"プロジェクトの変更を保存しますか？","未保存の変更",
             JOptionPane.DEFAULT_OPTION,JOptionPane.QUESTION_MESSAGE,null,new String[]{"保存","保存しない","キャンセル"},"保存");
@@ -87,7 +76,7 @@ final class ProjectBar extends JPanel {
         d.check();
         if(s.playing)s.play.doClick(0);
         if(s.visual.isSelected())s.showMonitor(false);
-        s.cfg=d.config;s.t=d.time;s.velocity=d.velocity;
+        s.power.cancelEdit();s.brake.cancelEdit();s.stopRange();s.compareExterior.setSelected(false);s.cfg=d.config;s.t=d.time;s.velocity=d.velocity;
         s.cycle.setSelected(d.auto);s.hold.setSelected(d.hold);s.notch.setSelectedIndex(d.notch);
         (d.inside?s.cabin:s.exterior).setSelected(true);
         s.pairBank.setSelected(d.pairBank);s.autoSpec.setSelected(d.autoSpec);s.bank.setSelectedIndex(d.bank);
@@ -157,44 +146,33 @@ final class ProjectBar extends JPanel {
         }
     }
     static boolean projectName(String name){
-        return name.toLowerCase(java.util.Locale.ROOT).endsWith(".rtmstudio");
+        String n=name.toLowerCase(java.util.Locale.ROOT);
+        return n.endsWith(".vsestudio")||n.endsWith(".rtmstudio");
+    }
+    static File saveTarget(File input){
+        String name=input.getName(), lower=name.toLowerCase(java.util.Locale.ROOT);
+        if(lower.endsWith(".vsestudio"))return input;
+        if(lower.endsWith(".rtmstudio"))name=name.substring(0,name.length()-".rtmstudio".length());
+        return new File(input.getParentFile(),name+".vsestudio");
     }
     File chooseProject(){
         File dir=projectFolderOrError();
         if(dir==null)return null;
-        Window owner=SwingUtilities.getWindowAncestor(s);
-        FileDialog dialog=owner instanceof Dialog
-            ?new FileDialog((Dialog)owner,"プロジェクトを開く",FileDialog.LOAD)
-            :new FileDialog((Frame)owner,"プロジェクトを開く",FileDialog.LOAD);
-        try{
-            dialog.setDirectory(dir.getAbsolutePath());
-            dialog.setFilenameFilter((parent,name)->projectName(name)||new File(parent,name).isDirectory());
-            if(File.separatorChar=='\\')dialog.setFile("*.rtmstudio");
-            dialog.setVisible(true);
-            File[] selected=dialog.getFiles();
-            return selected.length==0?null:selected[0];
-        }finally{dialog.dispose();}
+        return StudioFiles.choose(s,dir,"プロジェクトを開く",false,"","RTM-VSE Studio","vsestudio","rtmstudio");
     }
-    static JFileChooser newProjectSaveChooser(File dir){
-        JFileChooser chooser=new JFileChooser(dir);
-        chooser.setDialogTitle("プロジェクトを保存");
-        chooser.setFileFilter(new FileNameExtensionFilter("RTM-VSE Studio (*.rtmstudio)","rtmstudio"));
-        chooser.setSelectedFile(new File(dir,"Train.rtmstudio"));
-        return chooser;
-    }
+    static String suggestedName(File f){return f==null?"Train.vsestudio":saveTarget(f).getName();}
     boolean run(boolean writing,boolean saveAs){
-        if(!ready())return false;
+        if(!ready()||!s.power.finish()||!s.brake.finish())return false;
         File dest=file;
         if(!writing){
             dest=chooseProject();
             if(dest==null||!replaceOK())return false;
-        }else if(saveAs||dest==null){
+        }else if(saveAs||dest==null||!dest.equals(saveTarget(dest))){
             File dir=projectFolderOrError();
             if(dir==null)return false;
-            JFileChooser chooser=newProjectSaveChooser(dir);
-            if(chooser.showSaveDialog(s)!=JFileChooser.APPROVE_OPTION)return false;
-            dest=chooser.getSelectedFile();
-            if(!projectName(dest.getName()))dest=new File(dest+".rtmstudio");
+            dest=StudioFiles.choose(s,dir,"プロジェクトを保存",true,suggestedName(dest),"RTM-VSE Studio","vsestudio");
+            if(dest==null)return false;
+            dest=saveTarget(dest);
             if(dest.exists()&&JOptionPane.showConfirmDialog(s,"同名ファイルを上書きしますか？","保存",JOptionPane.YES_NO_OPTION)!=0)return false;
         }
         final File target=dest;
@@ -203,7 +181,7 @@ final class ProjectBar extends JPanel {
         wait.setDefaultCloseOperation(JDialog.DO_NOTHING_ON_CLOSE);
         JPanel panel=new JPanel(new BorderLayout(8,12));panel.setBorder(BorderFactory.createEmptyBorder(18,25,18,25));
         panel.add(new JLabel(writing?"プロジェクトと音声素材を保存中…":"プロジェクトと音声素材を読込中…"),"North");
-        JProgressBar bar=new JProgressBar();bar.setIndeterminate(true);panel.add(bar);wait.add(panel);wait.pack();wait.setLocationRelativeTo(s);
+        JProgressBar bar=new JProgressBar();bar.setIndeterminate(true);panel.add(bar);
         SwingWorker<Project,Void> work=new SwingWorker<Project,Void>(){
             protected Project doInBackground()throws Exception{
                 if(writing){data.save(target);return data;}
@@ -211,9 +189,19 @@ final class ProjectBar extends JPanel {
             }
             protected void done(){wait.dispose();}
         };
+        if(!writing){
+            JButton cancel=new JButton("読込を中止");
+            cancel.addActionListener(e->work.cancel(true));
+            wait.addWindowListener(new java.awt.event.WindowAdapter(){
+                public void windowClosing(java.awt.event.WindowEvent e){work.cancel(true);}
+            });
+            panel.add(cancel,"South");
+        }
+        wait.add(panel);wait.pack();wait.setLocationRelativeTo(s);
         busy=true;
         try{
-            work.execute();wait.setVisible(true);
+            work.execute();if(!work.isDone())wait.setVisible(true);
+            if(work.isCancelled())return false;
             Project next=work.get();
             if(writing)checkpoint(target);else install(next,target);
             return true;
@@ -221,6 +209,6 @@ final class ProjectBar extends JPanel {
             Throwable cause=ex.getCause()==null?ex:ex.getCause();
             JOptionPane.showMessageDialog(s,(writing?"保存":"読込")+"に失敗しました。\n"+cause,"プロジェクト",JOptionPane.ERROR_MESSAGE);
             return false;
-        }finally{busy=false;}
+        }finally{wait.dispose();busy=false;}
     }
 }

@@ -84,7 +84,7 @@ public class SyncQTest {
         SwingUtilities.invokeAndWait(()->{
             Studio app=new Studio();
             try{
-                File file=new File("projects","Q-225.rtmstudio");
+                File file=new File("projects","Q-225.vsestudio");
                 app.projects.install(Project.load(file),file);
                 ok(app.tabs.getSelectedIndex()==25&&app.current.modal.syncBody&&app.current.baked()&&!app.cabin.isSelected(),"view");
                 for(int i:new int[]{0,2,1}){
@@ -127,7 +127,7 @@ public class SyncQTest {
     public static void main(String[] args)throws Exception{
         new File("RTM").mkdirs();new File("validate").mkdirs();
         if(args.length==0)for(String n:new String[]{"225","223h","209","66","arc"})preview(sample(n),n);
-        Profile p=profile(Project.load(new File("projects","Q-225.rtmstudio")));
+        Profile p=profile(Project.load(new File("projects","Q-225.vsestudio")));
         if(args.length==0||args[0].equals("check")){check(p);ui();}
         if(args.length==0||args[0].equals("bench")){
             p.modal.syncBody=false;bench(p,8);p.modal.syncBody=true;bench(p,8);bench(p,16);
