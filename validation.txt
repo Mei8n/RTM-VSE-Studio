@@ -1,3 +1,11 @@
+Projects folder update / Linux OpenJDK 21
+Project directory, missing-folder creation, launch paths, default save and folder button OK.
+Opened 14 projects; bundled files byte-identical to main.
+Save, reload, RTM export, existing Q and PWM regression checks OK.
+Unix launcher default and user-selected path OK; all five BAT default targets exist.
+Rebuilt Studio JAR; Windows native dialog and Explorer launch not tested on a Windows desktop.
+
+Previous 0.9.5 validation follows.
 RTM-VSE Studio standalone 0.9.5 / Linux OpenJDK 21
 Opened 14 projects. Q sample renders OK.
 Save, reload and RTM export OK.

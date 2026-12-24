@@ -6,8 +6,11 @@ Java 8 以降のデスクトップ環境で java コマンドが使えること�
 225系東洋のプロジェクトが「車外環境」タブで開きます。「再生」で自動加速します。
 223系日立は Start-223H.bat、209系910番台の想定例は Start-209.bat でも開けます。
 ほかのOSでは展開先で次のコマンドを実行します。
-java -jar RTM-VSE-Studio-0.9.5.jar Q-225.rtmstudio
-JAR単独で起動した場合は「開く」から Q-*.rtmstudio を選びます。
+java -jar RTM-VSE-Studio-0.9.5.jar projects/Q-225.rtmstudio
+JAR単独で起動した場合は「開く」から projects 内の Q-*.rtmstudio を選びます。
+「フォルダを開く」で同じ projects フォルダをエクスプローラー（他OSはファイルマネージャー）に表示します。
+新規プロジェクトの保存・名前を付けて保存も、初期位置は Studio の JAR と同じ場所の projects です。
+別のフォルダにある既存プロジェクトも引き続き開くことができます。
 元の例を残すには「名前を付けて保存」で編集用のコピーを作ってください。
 
 Start-66.bat と Start-ARC.bat からも各例を開けます。旧 .rtmstudio との互換性のため内部形式の識別子は維持しています。
@@ -58,7 +61,7 @@ samples 内の MP3 は今回の Java エンジンによる加速音です。先�
 
 ■ 収録内容
 ・RTM-VSE-Studio-0.9.5.jar と起動用 BAT、run
-・Q の試聴例 5件、旧設定のプロジェクト 9件
+・projects に Q の試聴例 5件、旧設定のプロジェクト 9件
 ・samples に 0.9.5 の試聴用 MP3、preview に旧版の比較用 MP3
 ・RTM に 5件のゲーム向け出力例、examples に旧設定の出力例。MOD本体は含みません。
 ・src に制作ソフトと音響エンジン、tests にテスト、gauges に計器素材、orders と bank.json に設定データ

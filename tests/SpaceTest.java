@@ -12,7 +12,7 @@ public class SpaceTest {
     static void ok(boolean b,String m){if(!b)throw new AssertionError(m);}
     static final String title="225-Exterior-094";
     static Profile setup()throws Exception{
-        Project doc=Project.load(new File("u_225.rtmstudio"));
+        Project doc=Project.load(new File("projects","u_225.rtmstudio"));
         Profile p=doc.config.profiles.get(doc.config.defaultProfile);
         ok(!p.modal.exteriorFX,"legacy bypass");
         for(Stage a:p.power)a.spread=0;
@@ -20,7 +20,7 @@ public class SpaceTest {
         p.ripple=0;p.modal.exteriorFX=true;
         p.motorEnabled=false;p.clipOn=false;p.check();
         doc.tag="space225";doc.inside=false;doc.tab=25;
-        File file=new File(title+".rtmstudio");doc.save(file);
+        File file=new File("projects",title+".rtmstudio");doc.save(file);
         Project reload=Project.load(file);
         Profile q=reload.config.profiles.get(reload.config.defaultProfile);
         ok(q.modal.exteriorFX&&q.modal.paths==.50&&q.modal.rt60==.49,"save");
@@ -100,7 +100,7 @@ public class SpaceTest {
         SwingUtilities.invokeAndWait(()->{
             Studio ui=new Studio();
             try{
-                File f=new File(title+".rtmstudio");
+                File f=new File("projects",title+".rtmstudio");
                 ui.projects.install(Project.load(f),f);
                 ok(ui.tabs.getSelectedIndex()==25&&ui.tabs.getTitleAt(25).equals("車外環境")&&ui.current.modal.exteriorFX,"UI");
                 System.out.println("Studio project opens on exterior tab");

@@ -48,7 +48,7 @@ def main():
             tests=tmp/'tests';tests.mkdir()
             compile_java(tests,staged,sorted(Path('tests').rglob('*.java')))
             cp=os.pathsep.join([str(staged),str(tests)])
-            for app,params in [('StudioBundleTest',[]),('SyncQTest',['check'])]:
+            for app,params in [('ProjectOpenTest',[str(tmp.resolve())]),('StudioBundleTest',[]),('SyncQTest',['check'])]:
                 subprocess.run(['java','-Djava.awt.headless=true','-cp',cp,'jp.rtmvvvf.'+app]+params,check=True)
         os.replace(staged,JAR)
     print('Built '+JAR)

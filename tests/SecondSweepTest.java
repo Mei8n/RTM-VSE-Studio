@@ -9,7 +9,7 @@ public class SecondSweepTest {
     Profile m=cfg.profiles.get(West.M);m.field.enabled=false; // legacy sweep regression
     Profile old=Pack.copy(m);old.sweepEnd=2330;old.lateIn=old.lateOut=0;
     Profile off=Pack.copy(m);off.lateIn=off.lateOut=0;
-    Profile saved=Project.load(new File("JR223-Mitsubishi-085.rtmstudio")).config.profiles.get(West.M);
+    Profile saved=Project.load(new File("projects","JR223-Mitsubishi-085.rtmstudio")).config.profiles.get(West.M);
     check(saved.lateIn==m.lateIn&&saved.lateOut==m.lateOut&&saved.sweepEnd==m.sweepEnd,"settings");
     for(boolean inside:new boolean[]{true,false}){
        Profile muted=Pack.copy(m);if(inside)muted.lateIn=0;else muted.lateOut=0;

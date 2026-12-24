@@ -1017,7 +1017,7 @@ public final class Studio extends JPanel {
             Studio s=new Studio();
             if(args.length>0){
                 try{
-                    File projectFile=new File(args[0]).getAbsoluteFile();
+                    File projectFile=ProjectBar.resolveProjectArgument(args[0]).getAbsoluteFile();
                     s.projects.install(Project.load(projectFile),projectFile);
                 }catch(Exception error){
                     JOptionPane.showMessageDialog(s,"プロジェクトを開けませんでした。\n"+error,"RTM-VSE Studio",JOptionPane.ERROR_MESSAGE);
