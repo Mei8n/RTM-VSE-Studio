@@ -16,7 +16,10 @@ final class ProjectBar extends JPanel {
         JPanel left=Studio.row(),right=Studio.row();
         left.add(new JLabel("プロジェクト"));
         JButton fresh=new JButton("新規"),open=new JButton("開く"),save=new JButton("保存"),other=new JButton("名前を付けて保存");
-        left.add(fresh);left.add(open);left.add(save);left.add(other);
+        JButton folder=new JButton("フォルダを開く");folder.setName("openProjectsFolder");
+        folder.setToolTipText("projects フォルダをエクスプローラーで開く");
+        folder.addActionListener(e->openProjectsFolder());
+        left.add(fresh);left.add(open);left.add(save);left.add(other);left.add(folder);
         JButton duplicate=new JButton("音色を複製");
         right.add(duplicate);right.add(reset);add(left,"West");add(title);add(right,"East");
         title.setForeground(new Color(22,76,86));title.setPreferredSize(new Dimension(120,28));
@@ -113,22 +116,71 @@ final class ProjectBar extends JPanel {
         }catch(java.net.URISyntaxException|IllegalArgumentException|SecurityException ignored){}
         return new File(".").getAbsoluteFile();
     }
+    static File projectsDirectory(File studio){return new File(studio,"projects");}
+    static File projectsDirectory(){return projectsDirectory(studioDirectory());}
+    static File ensureProjectsDirectory()throws IOException{return ensureProjectsDirectory(studioDirectory());}
+    static File ensureProjectsDirectory(File studio)throws IOException{
+        File dir=projectsDirectory(studio);
+        if(!dir.isDirectory()&&!dir.mkdirs()&&!dir.isDirectory())
+            throw new IOException("projects フォルダを作成できません: "+dir);
+        return dir;
+    }
+    static File resolveProjectArgument(String path,File working,File studio){
+        File supplied=new File(path);
+        if(supplied.isAbsolute())return supplied;
+        File local=new File(working,path);
+        if(local.isFile())return local;
+        File relativeToStudio=new File(studio,path);
+        if(relativeToStudio.isFile())return relativeToStudio;
+        // Bare filenames from older launchers still open the relocated sample.
+        if(supplied.getParent()==null)return new File(projectsDirectory(studio),path);
+        return local;
+    }
+    static File resolveProjectArgument(String path){
+        return resolveProjectArgument(path,new File(".").getAbsoluteFile(),studioDirectory());
+    }
+    void openProjectsFolder(){
+        try{
+            File dir=ensureProjectsDirectory();
+            if(!Desktop.isDesktopSupported()||!Desktop.getDesktop().isSupported(Desktop.Action.OPEN))
+                throw new IOException("ファイルマネージャーを利用できません");
+            Desktop.getDesktop().open(dir);
+        }catch(IOException|UnsupportedOperationException|SecurityException ex){
+            JOptionPane.showMessageDialog(s,"projects フォルダを開けませんでした。\n"+ex,"プロジェクト",JOptionPane.ERROR_MESSAGE);
+        }
+    }
+    File projectFolderOrError(){
+        try{return ensureProjectsDirectory();}
+        catch(IOException|SecurityException ex){
+            JOptionPane.showMessageDialog(s,"projects フォルダを利用できません。\n"+ex,"プロジェクト",JOptionPane.ERROR_MESSAGE);
+            return null;
+        }
+    }
     static boolean projectName(String name){
         return name.toLowerCase(java.util.Locale.ROOT).endsWith(".rtmstudio");
     }
     File chooseProject(){
+        File dir=projectFolderOrError();
+        if(dir==null)return null;
         Window owner=SwingUtilities.getWindowAncestor(s);
         FileDialog dialog=owner instanceof Dialog
             ?new FileDialog((Dialog)owner,"プロジェクトを開く",FileDialog.LOAD)
             :new FileDialog((Frame)owner,"プロジェクトを開く",FileDialog.LOAD);
         try{
-            dialog.setDirectory(studioDirectory().getAbsolutePath());
-            dialog.setFilenameFilter((dir,name)->projectName(name)||new File(dir,name).isDirectory());
+            dialog.setDirectory(dir.getAbsolutePath());
+            dialog.setFilenameFilter((parent,name)->projectName(name)||new File(parent,name).isDirectory());
             if(File.separatorChar=='\\')dialog.setFile("*.rtmstudio");
             dialog.setVisible(true);
             File[] selected=dialog.getFiles();
             return selected.length==0?null:selected[0];
         }finally{dialog.dispose();}
+    }
+    static JFileChooser newProjectSaveChooser(File dir){
+        JFileChooser chooser=new JFileChooser(dir);
+        chooser.setDialogTitle("プロジェクトを保存");
+        chooser.setFileFilter(new FileNameExtensionFilter("RTM-VSE Studio (*.rtmstudio)","rtmstudio"));
+        chooser.setSelectedFile(new File(dir,"Train.rtmstudio"));
+        return chooser;
     }
     boolean run(boolean writing,boolean saveAs){
         if(!ready())return false;
@@ -137,11 +189,9 @@ final class ProjectBar extends JPanel {
             dest=chooseProject();
             if(dest==null||!replaceOK())return false;
         }else if(saveAs||dest==null){
-            JFileChooser chooser=new JFileChooser();
-            chooser.setDialogTitle("プロジェクトを保存");
-            chooser.setFileFilter(new FileNameExtensionFilter("RTM-VSE Studio (*.rtmstudio)","rtmstudio"));
-            if(file!=null)chooser.setCurrentDirectory(file.getParentFile());
-            chooser.setSelectedFile(new File("Train.rtmstudio"));
+            File dir=projectFolderOrError();
+            if(dir==null)return false;
+            JFileChooser chooser=newProjectSaveChooser(dir);
             if(chooser.showSaveDialog(s)!=JFileChooser.APPROVE_OPTION)return false;
             dest=chooser.getSelectedFile();
             if(!projectName(dest.getName()))dest=new File(dest+".rtmstudio");

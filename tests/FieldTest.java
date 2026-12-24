@@ -36,7 +36,7 @@ public class FieldTest {
     check(a>.45&&best==hz,"line "+hz);
  }
  static void parity(String name,String tag)throws Exception{
-    Project d=Project.load(new File(name+".rtmstudio"));
+    Project d=Project.load(new File("projects",name+".rtmstudio"));
     Profile p=d.config.profiles.get(d.config.defaultProfile);
     String key="JS_"+tag;
     Path tmp=Files.createTempDirectory("rtmmodel");

@@ -4,7 +4,7 @@ import java.util.zip.CRC32;
 public class SpaceLegacy {
     public static void main(String[] args)throws Exception{
         for(String name:new String[]{"225","blind","66"}){
-            Project p=Project.load(new File("u_"+name+".rtmstudio"));
+            Project p=Project.load(new File("projects","u_"+name+".rtmstudio"));
             Config.Profile q=p.config.profiles.get(p.config.defaultProfile);
             for(boolean in:new boolean[]{false,true}){
                 Dsp d=new Dsp();CRC32 crc=new CRC32();

@@ -6,7 +6,7 @@ import java.util.*;
 public final class StudioBundleTest {
     public static void main(String[] args) throws Exception {
         int seen=0;
-        for(File f:Objects.requireNonNull(new File(".").listFiles())){
+        for(File f:Objects.requireNonNull(new File("projects").listFiles())){
             if(!f.getName().endsWith(".rtmstudio"))continue;
             Project p=Project.load(f);p.check();seen++;
             if(f.getName().startsWith("Q-")){
@@ -21,9 +21,9 @@ public final class StudioBundleTest {
                 if(sum==0)throw new AssertionError("No output "+f);
             }
         }
-        if(seen==0)throw new AssertionError("No projects");
+        if(seen!=14)throw new AssertionError("Expected 14 bundled projects, got "+seen);
         System.out.println("Opened "+seen+" projects. Q sample renders OK.");
-        Project p=Project.load(new File("Q-225.rtmstudio"));
+        Project p=Project.load(new File("projects","Q-225.rtmstudio"));
         Path dir=Files.createTempDirectory("studio-check"), copy=dir.resolve("test.rtmstudio"), pack=dir.resolve("test.zip");
         try{
             p.save(copy.toFile());
