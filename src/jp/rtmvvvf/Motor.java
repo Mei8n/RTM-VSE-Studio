@@ -112,7 +112,7 @@ final class Motor {
     }
     boolean begin(Input in,Config.Profile q){
         boolean on=in!=null&&!q.baked()&&q.motorOn()&&in.speed>0;
-        target=on?in.volume*q.motorGain:0;
+        target=on?in.volume*q.motorGain*Drive.motorScale(in.speed,q.motorLift):0;
         if(!on&&gain<.00001){gain=0;return false;}
         if(on){
             set(q);km=in.speed;int n=in.notch;

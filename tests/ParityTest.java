@@ -13,7 +13,7 @@ public class ParityTest {
         int checks=0;
         for(boolean full:new boolean[]{true,false}){
             p.fullElectric=full;p.brakeLow=8;p.clipGain=full?1.35:.71;p.motorGain=full?1.85:.8;
-            String code=Pack.js("JS_test","drv_test",Loops.REF,p.motorGain,p.brakeLow,full,p.clipKmh,p.clipGain,p.lagMs)
+            String code=Pack.js("JS_test","drv_test",Loops.REF,p.motorGain,p.brakeLow,full,0,0,p.lagMs)
                 +"\nfunction onUpdate(su){drive_drv_test(su);}";
             ScriptEngine se=new javax.script.ScriptEngineManager().getEngineByName("nashorn");
             se.eval(code);

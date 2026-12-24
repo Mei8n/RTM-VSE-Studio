@@ -29,9 +29,6 @@ final class StudioModal extends JPanel {
     StudioModal(Studio owner){
         super(new BorderLayout(0,4));s=owner;
         JPanel header=Studio.row();header.add(on);header.add(status);
-        JButton example=new JButton("架空の制御例を開く");
-        example.addActionListener(e->s.profile.setSelectedItem(NAME));
-        header.add(example);
         JPanel top=new JPanel(new BorderLayout());
         top.add(header,"North");
         s.slider(top,"波形感の抑制",0,100,"%",()->a().soft*100,v->a().soft=v/100);
@@ -45,6 +42,7 @@ final class StudioModal extends JPanel {
         s.slider(x,"偏心の変調量",0,20,"%",()->a().eccentricity*100,v->a().eccentricity=v/100);
         s.slider(x,"スロット加振",0,200,"%",()->a().slot*100,v->a().slot=v/100);
         s.slider(x,"音の広がり",0,100,"%",()->a().diffuse*100,v->a().diffuse=v/100);
+        s.slider(x,"車外の加振補正",0,100,"%",()->a().detail*100,v->a().detail=v/100);
         s.slider(x,"混合加振",0,200,"%",()->a().mixing*100,v->a().mixing=v/100);
         s.slider(y,"剛性比",.45,2,"倍",()->a().stiffness,v->a().stiffness=v);
         s.slider(y,"減衰比率",.4,3,"倍",()->a().damping,v->a().damping=v);
@@ -55,8 +53,8 @@ final class StudioModal extends JPanel {
         JPanel foot=new JPanel(new GridLayout(3,1));
         foot.add(new JLabel("  波形感の抑制　72% が標準。「車両音響」をオフにすると 0.9.2 互換、さらに抑制 0% で 0.9.1 互換。"));
         foot.add(new JLabel("  極数・Zr・Zs は「スロット・次数」、固体伝搬と透過は「車内外の響き」の数値で調整します。"));
-        foot.add(new JLabel("  磁励音だけを聴く場合は「モーター」「素材」をオフにします。磁励音の経路はこのタブのスイッチで切り替えます。"));
+        foot.add(new JLabel("  磁励音だけを聴く場合は「モーター」をオフにします。車外の加振補正は 0% で比較できます。"));
         add(foot,"South");
-        s.loads.add(this::showMode);s.tabs.addTab("共通 PWM",this);
+        s.loads.add(this::showMode);s.tabs.addTab("電磁加振・構造",this);
     }
 }

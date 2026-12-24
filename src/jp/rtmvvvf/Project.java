@@ -18,7 +18,7 @@ final class Project {
     Map<String,Media> media=new LinkedHashMap<>();
     boolean pairBank,inside=true,auto=true,hold,visual,aux,autoSpec=true;
     double time,velocity;
-    int notch,view=1,tab,kind,bank;
+    int notch,view=1,tab,kind=1,bank;
     String tag="train01",targetSpeed="80",order="6",measured="391.09";
     int sound=-1,sync,target;
     String[] draft;
@@ -30,10 +30,10 @@ final class Project {
     Project(){}
     Project(Config c){format=FORMAT;version=1;config=c;}
     static Config blank(){
-        Config c=new Config();c.defaultProfile=EMPTY;
-        Profile p=new Profile();p.modal.enabled=true;p.modal.syncBody=true;p.modal.rtmExterior=true;p.modal.exteriorFX=true;p.modal.soft=.72;p.modal.vehicle=true;p.field.enabled=true;p.pwmEnabled=p.motorEnabled=p.clipOn=false;
+        Config c=new Config();c.defaultProfile=EMPTY;c.master=1;
+        Profile p=new Profile();p.standardLevels();p.modal.paths=.61;p.modal.hall=.48;p.modal.rt60=.68;p.modal.enabled=true;p.modal.syncBody=true;p.modal.rtmExterior=true;p.modal.exteriorFX=true;p.modal.soft=.72;p.modal.vehicle=true;p.field.enabled=true;p.pwmEnabled=p.motorEnabled=p.clipOn=false;
         p.power=new Stage[]{async(0,360,360,0,.1,1),off(60)};
-        p.brake=copy(p.power);c.profiles.put(EMPTY,p);return c;
+        p.sync=true;for(Stage stage:p.power)stage.automatic();p.brake=copy(p.power);p.recalc();c.profiles.put(EMPTY,p);return c;
     }
     static void link(Profile from,Profile to){
         to.clip=from.clip;to.custom=from.custom;to.cp=from.cp;to.joint=from.joint;
@@ -60,7 +60,7 @@ final class Project {
         config.check();
         for(String k:config.profiles.keySet())if(k==null||k.trim().isEmpty())throw new IllegalArgumentException("音色名が空です");
         checkRange(velocity,0,400);checkRange(time,0,10000);checkRange(notch,0,13);
-        checkRange(tab,0,25);checkRange(view,0,4);checkRange(kind,0,1);
+        checkRange(tab,0,27);checkRange(view,0,4);checkRange(kind,0,1);
         checkRange(bank,0,Samples.bank.rows.length-1);checkRange(sound,-1,5);checkRange(sync,0,5);checkRange(target,0,2);
         if(sound>=0&&(draft==null||draft.length!=6))throw new IllegalArgumentException("かんたん設定が不正です");
     }

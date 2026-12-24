@@ -115,7 +115,7 @@ final class SyncBody {
         engage=on;
         air=fx && m.exteriorFX;
         if(air){
-            double s=ramp*ramp*(3-2*ramp);
+            double s=m.syncRoomBoost?ramp*ramp*(3-2*ramp):0;
             room.enabled=room.exteriorFX=true;
             room.motion=Math.min(1,m.motion*(1+s*(.10/.38)));
             room.paths=Math.min(1,m.paths*(1+s*.34));

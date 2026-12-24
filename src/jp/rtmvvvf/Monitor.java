@@ -173,7 +173,7 @@ final class Monitor extends JPanel {
         label(g,"音響出力   /   スペクトログラム",578,384,18,white,0);
         label(g,"0 – 6 kHz",1151,384,16,grey,2);
         spectrum.draw(g);
-        label(g,"RTM-VSE   /   STUDIO    0.9.5",28,662,15,grey,0);
+        label(g,"RTM-VSE   /   STUDIO    0.10.2-fix1",28,662,15,grey,0);
         label(g,"Gauge artwork    BVE Workshop    /    CC BY-NC 2.1 JP",1172,662,15,grey,2);
         g.dispose();
     }

@@ -51,7 +51,7 @@ final class Dsp {
                 }else if(idle)wave(0,0,0);
             }
             hz=idle&&!one?0:freq;angle=one?oneAngle:a.th;
-            fc=idle?0:pulse==0?Math.max(20,a.carrier+a.noise+a.cycleOffset):pulse>1?freq*pulse:0;
+            fc=idle?0:pulse==0?Math.max(20,a.carrier+a.noise+a.cycleOffset+a.vibOffset):pulse>1?freq*pulse:0;
             m=one?oneM:idle?0:a.mod;mode=pulse;end=(at+N)&MASK;
         }
     }
@@ -117,7 +117,15 @@ final class Dsp {
             return 1.22*(y+mix);
         }
         int counter,seed,mode,previous,remaining;
-        double cycleRange,cycleOffset;
+        Config.Stage lastAsync;
+        int lastDirection;
+        double cycleRange,cycleOffset,vibPhase,vibOffset;
+        double vibrato(double increment,double depth,int shape){
+            if(depth<=0)return 0;
+            vibPhase+=increment;
+            if(vibPhase>=1)vibPhase-=1;
+            return depth*(shape==0?1-4*Math.abs(vibPhase-.5):Math.sin(TAU*vibPhase));
+        }
         double random(){
             seed=1664525*seed+1013904223;
             return seed/2147483648.0;
@@ -153,12 +161,15 @@ final class Dsp {
             floor.set(0,p.cabinLP*.55,.75,0);
         }
         double[] indoorSend;
+        final HeldStart held=new HeldStart();
+        final Trackside station=new Trackside();
         void add(Input input,double[] l,double[] r,double[] send){
             if(input!=null)configure(input.p);
             if(profile==null)return;
             double v=input==null?0:input.speed;
             int n=input==null?0:input.notch;
             if(n!=0)dipType=profile.dipType(n);
+            held.command(profile,v,n);
             tone.command(v,n);if(n!=0&&(mode!=0||gain==0))tone.speed=v;
             double level=input==null||!profile.pwmEnabled?0:profile.level(v,n)*input.volume;
             boolean rolling=motor.begin(input,profile);
@@ -168,16 +179,17 @@ final class Dsp {
                 && profile.pulses(v,n)!=0 && !Config.one(profile.pulses(v,n));
             boolean runQ=bodyQ.begin(profile.modal,onQ,v,env,profile.modal.exteriorFX &&
                                (profile.modal.paths>0||profile.modal.hall>0));
+            boolean reflections=station.begin(profile.modal,switching||rolling||overlay);
             boolean air=env.begin(profile.modal,v,(switching||overlay)&&(input==null?cabin<1:input.cabin==0));
             if(!switching){
-                bodyQ.clear();
+                bodyQ.clear();held.reset();
                 gain=0;carrier=0;
                 if(!rolling&&!overlay){
-                    if(air){
+                    if(air||reflections){
                         double pl=Math.sqrt(1-pan),pr=Math.sqrt(1+pan);
                         for(int i=0;i<N;i++){
-                            env.run(0,profile.modal,cabin);
-                            l[i]+=pl*env.left;r[i]+=pr*env.right;
+                            if(air){env.run(0,profile.modal,cabin);l[i]+=pl*env.left;r[i]+=pr*env.right;}
+                            if(reflections){station.run(0,cabin);l[i]+=pl*station.left;r[i]+=pr*station.right;}
                         }
                     }
                     return;
@@ -191,7 +203,12 @@ final class Dsp {
             Config.Stage stage=profile.at(v,n);
             int wanted=level==0?mode:profile.pulses(v,n);
             double spread=wanted==0?profile.spread(v,n):0;
+            double depth=spread*stage.vibratoShare;
+            double vibStep=depth>0?stage.rate(profile.progress(v,n))/SR:0;
+            spread-=depth;
             cycleRange=stage.intervalMs==0?spread:0;
+            if(cycleRange>0)cycleOffset=clamp(cycleOffset,-cycleRange,cycleRange);
+            if(spread==0){noise=0;counter=0;}
             if(cycleRange>0){spread=0;noise=0;}else cycleOffset=0;
             int span=Math.max(1,(int)Math.round(stage.intervalMs*SR/1000.));
             if(counter>span)counter=span;
@@ -205,6 +222,20 @@ final class Dsp {
             if(carrier==0)soft=profile.softness;
             if(level==0){f=frequency;fc=carrier;}
             if(carrier==0){mode=previous=wanted;remaining=0;}
+            // Keep carrier phase continuous. A sync row has no asynchronous
+            // carrier: its placeholder Hz must never bend the outgoing PWM.
+            if(level>0&&wanted==0){
+                boolean step=mode!=0||lastAsync==null||lastDirection!=Integer.signum(n);
+                if(!step&&lastAsync.from!=stage.from){
+                    double gap=stage.from>lastAsync.from?stage.hzA-lastAsync.hzB:lastAsync.hzA-stage.hzB;
+                    step=Math.abs(gap)>1.e-6;
+                }
+                if(step)carrier=fc;
+                lastAsync=stage;lastDirection=Integer.signum(n);
+            }else if(level>0){
+                if(mode==0||previous==0&&remaining>0)fc=carrier;
+                lastAsync=null;
+            }
             if(mode!=wanted){
                 previous=mode;mode=wanted;remaining=XFADE;
             }
@@ -218,19 +249,22 @@ final class Dsp {
             double stopped=profile.stopWeight(v,n);
             m+=stopped*(Math.max(.19,m)-m);
             if(level==0)m=mod;
+            // Interpolate continuous commands for a single 10 ms block.
+            double df=(f-frequency)/N,dc=(fc-carrier)/N;
 
             for(int i=0;i<N;i++){
                 if(spread>0 && --counter<=0){
                     drift=random();counter=span;
                 }
                 noise+=(drift*spread-noise)*smooth;
+                vibOffset=vibrato(vibStep,depth,stage.wave);
                 soft+=(profile.softness-soft)*.001;
                 gain+=(level-gain)*.0011;
                 pan+=(targetPan-pan)*.001;
                 cabin+=(inside-cabin)*.00125;
                 cabTrim+=(ci-cabTrim)*.00125;extTrim+=(co-extTrim)*.00125;
-                frequency+=(f-frequency)*.00055;
-                carrier+=(fc-carrier)*.00055;
+                frequency=i==N-1?f:frequency+df;
+                carrier=i==N-1?fc:carrier+dc;
                 mod+=(m-mod)*.0007;
                 inject+=(targetInject-inject)*.001;
                 signal=0;
@@ -251,7 +285,13 @@ final class Dsp {
                 }else dcBus=1;
                 if(common){field.tickModal();modal.side=0;}else{field.tick();rad.tick();}
                 motor.replaceSlot+=.0015*((common?1:field.enable*replace)-motor.replaceSlot);
-                double pwm=switching?sample(frequency,Math.max(20,(carrier+noise)*(1+(dcBus-1)*.045)),clamp(mod/dcBus,0,1))*gain*dcBus*compensation*pwmBus:0;
+                double pwm=switching?sample(frequency,Math.max(20,(carrier+noise+vibOffset)*(1+(dcBus-1)*.045)),clamp(mod/dcBus,0,1))*gain*dcBus*compensation*pwmBus:0;
+                if(held.active()&&switching){
+                    double path=(1-cabin)*extTrim+cabin*cabTrim;
+                    double enabled=1+field.enable*(field.bus[0].level-1);
+                    double added=held.run(car,carrier+noise+vibOffset+cycleOffset,cabin);
+                    pwm=pwm*(1-.82*held.blend*Math.min(1,profile.startTone))+added*path*enabled*gain*pwmBus;
+                }
                 pwm+=field.addition*gain*pwmBus;
                 double orig=1;
                 if(overlay){
@@ -275,7 +315,13 @@ final class Dsp {
                     double live=gain*pwmBus*extTrim*profile.modal.output/.65;
                     double scale=live*(1+field.enable*(field.bus[0].level-1));
                     bodyQ.run(pwm,sd,roundForce,shearForce,scale,live,a-traction,b-traction,profile.modal.syncFill,cabin);
-                    a+=bodyQ.left;b+=bodyQ.right;
+                    // Broad high-order groups retain more of the signed housing response.
+                    double correction=1-.76*modal.fineLevel*modal.highOrder;
+                    a+=correction*bodyQ.left;b+=correction*bodyQ.right;
+                }
+                if(reflections){
+                    station.run((a+b)*.5,cabin);
+                    a+=station.left;b+=station.right;
                 }
                 if(width>1.e-5){
                     // Two moving paths, shared source. No change to PWM timing.
@@ -603,8 +649,9 @@ final class Dsp {
     private final double[] l=new double[N],r=new double[N],send=new double[N];
     // Optional reference layers for Studio only. RTM keeps the car pack OGG tracks.
     static final class Bed {
-        final Effects effects=new Effects();
         final Loops.Player player=new Loops.Player();
+        final Trackside station=new Trackside();
+        boolean reflections;
         double gearPhase,wheelPhase,mesh,wheel,v,gear,roll;
         double seat,level=1,monitor=1,listen=1;
         final EQ cab=new EQ(0,760,.68,0),underfloor=new EQ(2,260,1.2,3);
@@ -650,7 +697,7 @@ final class Dsp {
                 if(assigned[i]==null && (slot<0||voices[i].gain+voices[i].motor.gain<voices[slot].gain+voices[slot].motor.gain))slot=i;
             }
             if(slot>=0){
-                if(ids[slot]!=x.id){voices[slot].env.reset(x.id);voices[slot].bodyQ.clear();}
+                if(ids[slot]!=x.id){voices[slot].station.clear();voices[slot].held.reset();voices[slot].env.reset(x.id);voices[slot].bodyQ.clear();}
                 assigned[slot]=x;ids[slot]=x.id;
             }
         }
@@ -677,14 +724,17 @@ final class Dsp {
             Input main=inputs.length==0?null:inputs[0];
             bed.listen=main!=null&&main.p.field.enabled&&(main.p.field.isolated()||main.p.field.bands[3].mute)?0:1;
             if(main!=null&&bed.monitor==1&&bed.listen==0&&bed.v==0)bed.monitor=0;
-            bed.player.begin(main);bed.effects.begin(main);
+            bed.player.begin(main);
+            bed.reflections=bed.station.begin(main==null?null:main.p.modal,main!=null&&bed.listen>0);
         }
         if(bed!=null)for(int i=0;i<N;i++){
                 bed.monitor+=.002*(bed.listen-bed.monitor);
                 double pre=bed.player.sample(in)*bed.level*bed.monitor;
                 if(trace!=null)trace.motor[(trace.end+i)&Trace.MASK]+=(float)pre;
-                double under=pre+bed.monitor*(bed.run(inputs.length==0?null:inputs[0])+bed.effects.read(in)*bed.level);
-                l[i]+=under;r[i]+=under;if(inputs.length>0&&(inputs[0].p.modal.enabled||inputs[0].p.radiation.enabled))continue;send[i]+=(1-in)*under;indoor[i]+=in*under;
+                double under=pre+bed.monitor*bed.run(inputs.length==0?null:inputs[0]);
+                l[i]+=under;r[i]+=under;
+                if(bed.reflections){bed.station.run(under,in);l[i]+=bed.station.left;r[i]+=bed.station.right;}
+                if(inputs.length>0&&(inputs[0].p.modal.enabled||inputs[0].p.radiation.enabled))continue;send[i]+=(1-in)*under;indoor[i]+=in*under;
         }
         double irTarget=space==null?0:space.irMix;
         if(irTarget>0||ir>1.e-6){
@@ -697,17 +747,14 @@ final class Dsp {
         if(!roomOn){room.clear();outdoor.clear();}
         if(!roomOn&&irTarget==0&&ir<1e-6){
             ir=0;
-            for(int i=0;i<N;i++){put(i*4,l[i]);put(i*4+2,r[i]);}
+
         }else for(int i=0;i<N;i++){
             ir+=(irTarget-ir)*.001;
             double wet=ir*(cabIR.wet[i]+openIR.wet[i])+(roomOn?room.run(indoor[i],1,rv,ch)+outdoor.run(send[i],0,rv,ch):0);
-            put(i*4,l[i]+wet);put(i*4+2,r[i]+wet);
+            l[i]+=wet;r[i]+=wet;
         }
+        output.write(l,r,pcm);
         if(trace!=null)trace.finish(assigned[0],voices[0],pcm);
     }
-    private void put(int p,double x){
-        x*=.25;
-        int y=(int)(30000*x/Math.sqrt(1+x*x));
-        pcm[p]=(byte)y;pcm[p+1]=(byte)(y>>8);
-    }
+    final OutputStage output=new OutputStage();
 }

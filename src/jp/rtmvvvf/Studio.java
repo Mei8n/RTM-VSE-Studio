@@ -9,6 +9,7 @@ import java.util.function.*;
 import static jp.rtmvvvf.Dsp.*;
 
 public final class Studio extends JPanel {
+    Config.Stage[] copiedRows;
     final Config templates=Config.defaults();
     Config cfg=Project.blank();
     final ProjectBar projects=new ProjectBar(this);
@@ -71,9 +72,11 @@ public final class Studio extends JPanel {
     final JRadioButton cabin=new JRadioButton("車内",true),exterior=new JRadioButton("車外");
     final JCheckBox stopTone=new JCheckBox("停止直前にキャリアを切り替える");
     final JButton play=new JButton("再生"),wav=new JButton("走行 WAV");
+    final JLabel compatibility=new JLabel();
     final JLabel badge=new JLabel(),meter=new JLabel(),state=new JLabel("停止中");
     final JSlider speed=new JSlider(0,1100,0);
     final JTextField number=new JTextField("0",6);
+    final java.util.List<Runnable> liveLevels=new ArrayList<>();
     final java.util.List<Runnable> loads=new ArrayList<Runnable>();
     final Color ink=new Color(22,49,65),mint=new Color(136,244,202);
     boolean changing,playing,updating;
@@ -81,7 +84,7 @@ public final class Studio extends JPanel {
     long last;
     Config.Profile current;
     final Schedule power=new Schedule(this,1),brake=new Schedule(this,-1);
-    final JTabbedPane tabs=new JTabbedPane();
+    final StudioPages tabs=new StudioPages(this);
     final javax.swing.Timer clock=new javax.swing.Timer(25,e->refresh());
     static JPanel row(){return new JPanel(new FlowLayout(FlowLayout.LEFT,7,3));}
     JPanel section(String title) {
@@ -128,27 +131,34 @@ public final class Studio extends JPanel {
             }
         });
         loads.add(show);
+        if(Arrays.asList("音量（共通）","VVVF","モーター全体","極数","すべり上限","自動最高速度","自動の惰行").contains(name))
+            liveLevels.add(()->{if(!box.hasFocus()){changing=true;try{show.run();}finally{changing=false;}}});
     }
     boolean silentStart(){
         return Project.EMPTY.equals(cfg.defaultProfile)&&current!=null&&!current.pwmEnabled&&!current.motorOn()
-            &&!current.hasLoop()&&current.cp==null&&current.joint==null&&current.track==0&&current.gear==0;
+            &&current.track==0&&current.gear==0;
     }
     Config.Profile p(){return cfg.profiles.get(cfg.defaultProfile);}
+    final JCheckBox compareExterior=new JCheckBox("比較用に車外の新処理を外す");
     void snapshot(){
+        p().recalc();
+        compatibility.setText(p().startTone>0||p().startHoldSec>0?"  停車力行の試聴は Studio 専用":p().advancedSpread()?"  拡散の詳細設定には対応版 MOD が必要です":"  基本の拡散設定は MOD 0.9.5 と互換です");
+        compatibility.setForeground(p().advancedSpread()||p().startTone>0||p().startHoldSec>0?new Color(166,65,25):ink);
+        if(!changing)for(Runnable r:liveLevels)r.run();power.table.repaint();brake.table.repaint();tabs.body.repaint();
         current=Config.G.fromJson(Config.G.toJson(p()),Config.Profile.class);
-        current.joint=p().joint;current.cp=p().cp;current.cpTest=p().cpTest;
-        current.loops=p().loops;current.useLoops=p().useLoops;current.clip=p().clip;current.custom=p().custom;
+        current.loops=p().loops;current.useLoops=p().useLoops;current.custom=p().custom;
+        if(compareExterior.isSelected()){current.modal.platform=0;current.modal.detail=0;}
         one.setEnabled(!current.driveRun());
         one.setToolTipText(current.driveRun()?"モーター設定の自動最高速度を使用中":"");
         updating=true;
         speed.setMaximum((int)Math.min(4000,Math.max(current.driveRun()?Math.max(1100,current.autoTop*10):1100,Math.ceil((Math.max(velocity,Math.max(current.end(5),current.end(-5)))+5)*10))));
         updating=false;
-        if(t>=duration(current))t=0;
-        plot.repaint();
+        t=Math.min(t,arrival(current));
+        redrawPlot();
     }
     void loadControls(){
         changing=true;
-        profile.setToolTipText("プリセットを選択して編集。別の音色を選んでも変更はプロジェクトに残ります。");
+        // Internal legacy preset lookup only. New projects edit one profile.
         profile.removeAllItems();
         for(String k:cfg.profiles.keySet())profile.addItem(k);
         for(String k:templates.profiles.keySet())if(!cfg.profiles.containsKey(k))profile.addItem(k);
@@ -156,54 +166,28 @@ public final class Studio extends JPanel {
         profile.setSelectedItem(cfg.defaultProfile);
         stopTone.setSelected(p().stopTone);full.setSelected(p().fullElectric);sync.setSelected(p().sync);one.setSelected(p().includeOne);
         for(Runnable r:loads)r.run();
-        power.model.fireTableDataChanged();brake.model.fireTableDataChanged();
+        power.reload();brake.reload();
         snapshot();changing=false;
     }
-    final JPanel plot=new JPanel(){
-        protected void paintComponent(Graphics g0){
-            super.paintComponent(g0);if(current==null)return;
-            Graphics2D g=(Graphics2D)g0.create();int width=getWidth(),height=getHeight();
-            g.setRenderingHint(RenderingHints.KEY_ANTIALIASING,RenderingHints.VALUE_ANTIALIAS_ON);
-            g.setColor(ink);g.fillRect(0,0,width,height);
-            if(silentStart()){
-                g.setFont(getFont().deriveFont(Font.BOLD,16f));g.setColor(mint);
-                g.drawString("音色を作成するか、プロジェクトを開いてください",20,32);
-                g.setFont(getFont().deriveFont(14f));g.setColor(Color.WHITE);
-                g.drawString("「かんたん」で作成して適用  ／  右上でプリセットを選択  ／  保存済みの作品は左上の「開く」から",20,60);
-                g.dispose();return;
-            }
-            int n=tabs.getSelectedComponent()==brake?-5:5;
-            Config.Stage[] rows=current.rows(n);
-            double end=Math.max(1,current.end(n)),max=400;
-            for(int x=0;x<width;x++)max=Math.max(max,current.carrierDisplay(x*end/width,n));
-            max=Math.ceil(max/100)*100;
-            int top=21,bottom=height-17;
-            g.setFont(new Font("Dialog",Font.PLAIN,12));
-            g.setColor(new Color(65,95,110));g.drawLine(0,bottom,width,bottom);
-            g.drawLine(0,(bottom+top)/2,width,(bottom+top)/2);
-            int lastX=-40;
-            for(Config.Stage s:rows){
-                if(s.from>=end)break;
-                int x=(int)(s.from*width/end);g.setColor(new Color(51,85,101));g.drawLine(x,0,x,bottom);
-                if(x-lastX>29){g.setColor(Color.WHITE);g.drawString(s.mode==0?"A":s.name(),x+3,15);
-                    if(x<width-94)g.drawString(Schedule.text(Math.round(s.from*10)/10.),x+3,height-3);lastX=x;}
-            }
-            g.setColor(mint);g.setStroke(new BasicStroke(2));int old=0;
-            for(int x=0;x<width;x++){
-                double f=current.carrierDisplay(x*end/width,n);
-                int y=bottom-(int)((bottom-top)*f/max);
-                if(x>0)g.drawLine(x-1,old,x,y);old=y;
-            }
-            g.setColor(new Color(255,193,98));int x=(int)(velocity*width/end);g.drawLine(x,0,x,height);
-            g.setColor(Color.WHITE);g.drawString((int)max+" Hz",width-75,15);g.drawString(Schedule.text(Math.round(end*10)/10.)+" km/h",width-72,height-3);
-            g.dispose();
-        }
-    };
+    void redrawPlot(){
+        if(tabs.getSelectedIndex()==1)power.plot.repaint();
+        if(tabs.getSelectedIndex()==2)brake.plot.repaint();
+    }
+    int rangeDirection;
+    double rangeStart,rangeEnd;
+    boolean loopRange;
+    void stopRange(){rangeDirection=0;loopRange=false;}
+    void audition(int dir,double low,double high,boolean loop){
+        if(high<=low)return;
+        cycle.setSelected(false);hold.setSelected(false);notch.setSelectedIndex(dir>0?0:12);
+        rangeDirection=dir;rangeStart=dir>0?low:high;rangeEnd=dir>0?high:low;loopRange=loop;
+        velocity=rangeStart;playing=true;play.setText("停止");last=System.nanoTime();refresh();
+    }
     final JComboBox<Motor.Kind> motorList=new JComboBox<>(Motor.Kind.values());
-    final JCheckBox pwmOn=new JCheckBox("VVVF"),rotOn=new JCheckBox("モーター"),clipOn=new JCheckBox("素材"),
+    final JCheckBox pwmOn=new JCheckBox("VVVF"),rotOn=new JCheckBox("モーター"),
         phase3=new JCheckBox("3レベル PWM"),autoSpec=new JCheckBox("車輪径・歯車比・極数も変更",true);
     final JComboBox<String> origin=new JComboBox<>(new String[]{"軸回転基準","電気基本波基準"});
-    final JLabel rpm=new JLabel(),buzz=new JLabel(),clipText=new JLabel(),irText=new JLabel();
+    final JLabel rpm=new JLabel(),buzz=new JLabel(),irText=new JLabel();
     final JComboBox<Samples.Row> bank=new JComboBox<>(Samples.bank.rows);
     final JComboBox<Motor.Coupling> couplingSelect=new JComboBox<>(Motor.Coupling.values());
     void setCoupling(Motor.Coupling next){
@@ -334,14 +318,15 @@ public final class Studio extends JPanel {
         slider(a,"高音の開始",0,200,"km/h",()->p().rise,v->p().rise=v);
         slider(a,"個体差",0,200,"%",()->p().detune*100,v->p().detune=v/100);
         a.add(rpm);
-        slider(b,"VVVF",0,200,"%",()->p().pwmGain*100,v->p().pwmGain=v/100);
-        slider(b,"モーター全体",0,200,"%",()->p().motorGain*100,v->p().motorGain=v/100);
+        slider(b,"VVVF",0,300,"%",()->p().pwmGain*100,v->p().pwmGain=v/100);
+        slider(b,"モーター全体",0,300,"%",()->p().motorGain*100,v->p().motorGain=v/100);
+        slider(b,"中高速の増量",0,200,"%",()->p().motorLift*100,v->p().motorLift=v/100);
         slider(b,"噛み合い",0,200,"%",()->p().meshGain*100,v->p().meshGain=v/100);
         slider(b,"通風音",0,200,"%",()->p().airGain*100,v->p().airGain=v/100);
         slider(b,"駆動系の共振",100,6000,"Hz",()->p().resHz,v->p().resHz=v);
         slider(b,"自動最高速度",1,400,"km/h",()->p().autoTop,v->p().autoTop=v);
         slider(b,"自動の惰行",0,60,"秒",()->p().coastSec,v->p().coastSec=v);
-        b.add(new JLabel("  モーターまたは素材を選択すると自動最高速度が有効"));
+        b.add(new JLabel("  中高速の増量は 20 km/h から効き、60 km/h で最大になります。"));
         JPanel choose=row();choose.add(new JLabel(" 駆動 "));choose.add(couplingSelect);b.add(choose);
         couplingSelect.addActionListener(e->setCoupling((Motor.Coupling)couplingSelect.getSelectedItem()));
         loads.add(()->couplingSelect.setSelectedItem(p().coupling));
@@ -362,30 +347,10 @@ public final class Studio extends JPanel {
         slider(b,"IR 加算",0,100,"%",()->p().irMix*100,v->p().irMix=v/100);
         slider(b,"IR 遅延",0,75,"ms",()->p().preMs,v->p().preMs=v);
         JPanel ir=row();JButton read=new JButton("IR を開く"),reset=new JButton("内蔵 IR に戻す");
-        read.addActionListener(e->importFile(true));reset.addActionListener(e->{p().custom=null;p().irName="";loadControls();});
+        read.addActionListener(e->importIR());reset.addActionListener(e->{p().custom=null;p().irName="";loadControls();});
         ir.add(read);ir.add(reset);b.add(ir);b.add(irText);b.add(new JLabel("  外部 IR は先頭 300 ms まで。Studio と WAV 専用"));
         ab=new JPanel(new GridLayout(1,2,12,0));ab.add(a);ab.add(b);tabs.addTab("倍音・IR",ab);
-        a=section("速度連動ループ  /  RTM 出力時は OGG");b=section("重ね方");
-        a.add(bank);JPanel libs=row();JButton make=new JButton("選択した音を再合成"),file=new JButton("WAV / OGG を開く"),clear=new JButton("外す");
-        libs.add(make);libs.add(file);libs.add(clear);a.add(libs);a.add(clipText);
-        slider(a,"基準速度",1,400,"km/h",()->p().clipKmh,v->p().clipKmh=v);
-        slider(a,"素材の音量",0,200,"%",()->p().clipGain*100,v->p().clipGain=v/100);
-        JButton listen=new JButton("基準速度で定速試聴");
-        listen.addActionListener(e->{if(!p().hasLoop()){JOptionPane.showMessageDialog(this,"先に素材を読み込んでください。");return;}
-            cycle.setSelected(false);hold.setSelected(true);velocity=p().clipKmh;notch.setSelectedIndex(0);
-            p().clipOn=true;clipOn.setSelected(true);snapshot();if(!playing)play.doClick(0);else refresh();});
-        a.add(listen);
-        a.add(new JLabel("  内蔵音は周波数分布から生成した試聴用ループです"));
-        for(String text:new String[]{"内蔵 43 種類、または外部音声 1 本を選びます。","OGG は FFmpeg が必要です。PCM WAV は直接開けます。","基準速度で原速。0.5 ～ 2.0 倍の範囲で発音します。","元 JS のピッチ 1.0 があれば最初の設定を反映します。","対応がない場合は基準速度を手で調整してください。","既存の駆動音を使う時は上のモーターをオフにします。","プロジェクト保存で使用中の音声も一緒に保存します。"})b.add(new JLabel("  "+text));
-        ab=new JPanel(new GridLayout(1,2,12,0));ab.add(a);ab.add(b);tabs.addTab("録音・素材",ab);
-        make.addActionListener(e->{
-            Samples.Row r=(Samples.Row)bank.getSelectedItem();
-            p().clip=Samples.build(r);p().clipName=p().reference=r.name;p().clipOn=true;
-            if(r.js.length>0)p().clipKmh=r.js[0].v;
-            loadControls();
-        });
-        clear.addActionListener(e->{p().reference=p().clipName="";p().clip=null;loadControls();});
-        file.addActionListener(e->importFile(false));
+        tabs.addTab("",new JPanel()); // Reserved legacy clip page
         motorList.addActionListener(e->{
             if(changing)return;
             Motor.Kind k=(Motor.Kind)motorList.getSelectedItem();k.apply(p(),autoSpec.isSelected());p().useLoops=false;
@@ -393,76 +358,40 @@ public final class Studio extends JPanel {
             loadControls();refresh();
         });
         origin.addActionListener(e->{if(!changing){p().electricOrder=origin.getSelectedIndex()==1;snapshot();}});
-        for(JCheckBox box:new JCheckBox[]{pwmOn,rotOn,clipOn,phase3})box.addActionListener(e->{
+        for(JCheckBox box:new JCheckBox[]{pwmOn,rotOn,phase3})box.addActionListener(e->{
             if(changing)return;
             if(box==rotOn&&rotOn.isSelected()&&!p().baked()&&p().motor==Motor.Kind.OFF){
                 Motor.Kind.IM.apply(p(),false);p().motorEnabled=true;loadControls();
             }
             p().pwmEnabled=pwmOn.isSelected();p().motorEnabled=rotOn.isSelected();
-            p().clipOn=clipOn.isSelected();p().threeLevel=phase3.isSelected();snapshot();refresh();
+            p().threeLevel=phase3.isSelected();snapshot();refresh();
         });
         loads.add(()->{
             motorList.setSelectedItem(p().motor);pwmOn.setSelected(p().pwmEnabled);
             rotOn.setSelected(p().motorEnabled&&(p().motor!=Motor.Kind.OFF||p().baked()));
-            clipOn.setSelected(p().clipOn&&p().hasLoop());clipOn.setEnabled(p().hasLoop());
             phase3.setSelected(p().threeLevel);origin.setSelectedIndex(p().electricOrder?1:0);
-            clipText.setText(p().hasLoop()?"  使用中　"+p().clipName:"  素材なし");
             irText.setText(p().custom==null?"  内蔵  /  車内・車外で自動切替":"  外部応答　"+p().irName);
-            if(p().hasLoop())for(Samples.Row r:Samples.bank.rows)if(r.name.equals(p().reference))bank.setSelectedItem(r);
         });
     }
-    final JCheckBox detailOn=new JCheckBox("駆動系の質感"),fineOn=new JCheckBox("高精細 PWM（8倍）"),cpPlay=new JCheckBox("CP を試聴中に鳴らす");
-    final JLabel jointFile=new JLabel(),cpFile=new JLabel(),linesHz=new JLabel();
-    void attach(boolean isCP){
-        JFileChooser dialog=new JFileChooser();
-        dialog.setDialogTitle(isCP?"CP のループ音を開く":"ジョイント 1 打を開く");
-        dialog.setFileFilter(new javax.swing.filechooser.FileNameExtensionFilter("PCM WAV / OGG","wav","ogg"));
-        if(dialog.showOpenDialog(this)!=JFileChooser.APPROVE_OPTION)return;
-        File file=dialog.getSelectedFile();Config.Profile dest=p();
-        projects.imports++;
-        new SwingWorker<float[],Void>(){
-            protected float[] doInBackground()throws Exception{return Samples.load(file,false,!isCP);}
-            protected void done(){projects.imports--;try{
-                float[] w=get();
-                if(isCP){dest.cp=w;dest.cpName=file.getName();dest.cpTest=true;}
-                else {dest.joint=w;dest.jointName=file.getName();}
-                if(dest==p()){loadControls();refresh();}
-            }catch(Exception ex){JOptionPane.showMessageDialog(Studio.this,"音声を開けません。PCM WAV または OGG を指定してください。 "+ex.getCause());}}
-        }.execute();
-    }
+    final JCheckBox detailOn=new JCheckBox("駆動系の質感"),fineOn=new JCheckBox("高精細 PWM（8倍）");
+    final JLabel linesHz=new JLabel();
     void detail(){
-        jointFile.setPreferredSize(new Dimension(340,24));cpFile.setPreferredSize(new Dimension(340,24));
-        JPanel a=section("負荷・うなり・機械音"),b=section("実録を重ねる  /  PCM WAV・OGG");
-        JPanel top=row();top.add(detailOn);top.add(fineOn);a.add(top);
+        JPanel a=section("回転と機械音"),b=section("負荷応答と PWM");
+        JPanel top=row();top.add(detailOn);a.add(top);
         slider(a,"スロット次数",10,100,"次",()->p().slots,v->p().slots=Math.round(v));
         slider(a,"スロットの強さ",0,200,"%",()->100*p().slotLevel,v->p().slotLevel=v/100);
         slider(a,"ファン羽根数",2,36,"枚",()->p().blades,v->p().blades=Math.round(v));
         slider(a,"ファンの音程成分",0,200,"%",()->100*p().fanTone,v->p().fanTone=v/100);
         slider(a,"歯車・軸受ノイズ",0,200,"%",()->100*p().texture,v->p().texture=v/100);
-        slider(a,"負荷の応答時間",0,500,"ms",()->p().lagMs,v->p().lagMs=v);
-        slider(a,"電圧の揺れ",0,4,"%",()->p().ripple*100,v->p().ripple=v/100);
         a.add(linesHz);
-        a.add(new JLabel("  音声素材を使用中は音色変更後に再生成してください。"));
-        for(boolean cp:new boolean[]{false,true}){
-            JButton add=new JButton(cp?"CP ループを開く":"ジョイント 1 打を開く"),clear=new JButton("外す");
-            add.addActionListener(e->attach(cp));
-            clear.addActionListener(e->{if(cp){p().cp=null;p().cpName="";p().cpTest=false;}else{p().joint=null;p().jointName="";}loadControls();refresh();});
-            JPanel files=row();files.add(add);files.add(clear);b.add(files);b.add(cp?cpFile:jointFile);
-            if(cp){slider(b,"CP 音量",0,100,"%",()->100*p().cpVol,v->p().cpVol=v/100);b.add(cpPlay);}
-            else{slider(b,"ジョイント音量",0,100,"%",()->100*p().jointVol,v->p().jointVol=v/100);
-                slider(b,"試聴の継目間隔",10,100,"m",()->p().jointM,v->p().jointM=v);}
-        }
-        b.add(new JLabel("  RTM では台車の継目通過と CP の稼働状態に連動。"));
-        b.add(new JLabel("  読み込んだ音声は RTM 用 ZIP に含まれます。"));
-        cpPlay.addActionListener(e->{p().cpTest=cpPlay.isSelected();snapshot();});
+        a.add(new JLabel("  生成済みの機械音に変更を反映するには素材を再生成してください。"));
+        JPanel quality=row();quality.add(fineOn);b.add(quality);
+        slider(b,"負荷の応答時間",0,500,"ms",()->p().lagMs,v->p().lagMs=v);
+        slider(b,"電圧の揺れ",0,4,"%",()->p().ripple*100,v->p().ripple=v/100);
         detailOn.addActionListener(e->{p().detail=detailOn.isSelected();snapshot();});
         fineOn.addActionListener(e->{p().hq=fineOn.isSelected();snapshot();});
-        loads.add(()->{
-            detailOn.setSelected(p().detail);fineOn.setSelected(p().hq);cpPlay.setSelected(p().cpTest);cpPlay.setEnabled(p().cp!=null);
-            jointFile.setText("  "+(p().joint==null?"未選択   /   台車の既存設定を使用":p().jointName));
-            cpFile.setText("  "+(p().cp==null?"未選択   /   車両側の設定を使用":p().cpName));
-        });
-        JPanel box=new JPanel(new GridLayout(1,2,12,0));box.add(a);box.add(b);tabs.addTab("質感・実録",box);
+        loads.add(()->{detailOn.setSelected(p().detail);fineOn.setSelected(p().hq);});
+        JPanel box=new JPanel(new GridLayout(1,2,12,0));box.add(a);box.add(b);tabs.addTab("駆動系の質感",box);
     }
     final JLabel hitStatus=new JLabel(),hitWidth=new JLabel();
     final JCheckBox wnActive=new JCheckBox("WN 駆動音を重ねる");
@@ -535,7 +464,7 @@ public final class Studio extends JPanel {
         double v=p().meshSpeed(hz);Config.checkRange(v,1,400);return v;
     }
     void gearPanel(){
-        JPanel a=section("歯数で設定  /  小歯車 → 大歯車"),b=section("走行中の周波数と録音の原速");
+        JPanel a=section("歯数で設定  /  小歯車 → 大歯車"),b=section("走行中の周波数と速度の逆算");
         loads.add(()->{
             pinion.setText(""+p().teeth);bull.setText(""+Math.round(p().ratio*p().teeth));
             diameter.setText(Schedule.text(p().wheelM*1000));
@@ -558,8 +487,8 @@ public final class Studio extends JPanel {
         a.add(new JLabel("  切替速度は維持します。必要に応じて表を再設定。"));
         b.add(gearRPM);b.add(gearLine);b.add(gearLow);b.add(gearFund);
         JPanel meas=row();meas.add(new JLabel(" 噛み合いの実測値"));meas.add(measured);meas.add(new JLabel("Hz"));meas.add(gearInverse);b.add(meas);
-        JButton saveRef=new JButton("逆算した速度を「録音・素材」の基準速度に設定");
-        saveRef.addActionListener(e->{try{p().clipKmh=inverseSpeed();loadControls();geoStatus.setText("  基準速度を更新しました。");}
+        JButton saveRef=new JButton("逆算した速度で定速試聴");
+        saveRef.addActionListener(e->{try{double v=inverseSpeed();cycle.setSelected(false);hold.setSelected(true);velocity=v;refresh();geoStatus.setText("  逆算した速度に設定しました。");}
             catch(Exception bad){geoStatus.setText("  1～400 km/h 相当の噛み合い周波数を指定してください。");}});b.add(saveRef);
         loads.add(()->{
             boolean enabled=!p().direct();
@@ -568,15 +497,11 @@ public final class Studio extends JPanel {
             if(!enabled)geoStatus.setText("  DDM は直結です。車輪径は車両設定で変更できます。");
         });
         b.add(new JLabel("  噛み合いの基本成分を入力します。倍音にご注意。"));
-        JPanel box=new JPanel(new GridLayout(1,2,12,0));box.add(a);box.add(b);tabs.addTab("歯車比",box);
+        JPanel box=new JPanel(new GridLayout(1,2,12,0));box.add(a);box.add(b);JPanel gears=new JPanel(new BorderLayout(0,6));gears.add(Dashboard.gears(this),"North");gears.add(box);tabs.addTab("歯車比",gears);
     }
     void hitachiPanel(){
-        JPanel a=section("223系2000番台  /  日立 3レベル IGBT"),b=section("同期 3 パルスの幅");
-        JButton load=new JButton("223系2000番台に切替");
-        load.addActionListener(e->{profile.setSelectedItem(Config.JR223);monitor.view=1;});
-        a.add(load);
-        a.add(new JLabel("  力行　非同期 → H3 → H1 → 1"));
-        a.add(new JLabel("  制動　1 → H1 → H3 → 非同期"));
+        JPanel a=section("非同期・3レベル"),b=section("同期 3 パルスの幅");
+        a.add(new JLabel("  パターン表の変調欄で H3・H3T・H1 を指定できます。"));
         JCheckBox dip=new JCheckBox("非同期でダイポーラからユニポーラへ移行");
         dip.addActionListener(e->{if(changing)return;p().mitsuPower=p().mitsuBrake=0;p().dipolar=dip.isSelected();if(p().dipolar)p().threeLevel=true;loadControls();refresh();});
         loads.add(()->{dip.setSelected(p().dipolar&&p().mitsuPower==0&&p().mitsuBrake==0);
@@ -589,29 +514,26 @@ public final class Studio extends JPanel {
         slider(b,"H3T の幅",.05,1.5,"ms",()->p().h3Millis,v->p().h3Millis=v);
         b.add(new JLabel("  電圧指令を満たせない範囲では幅を自動で制限。"));
         b.add(new JLabel("  H1 は電圧が変化する 1 パルスです。"));
-        b.add(new JLabel("  1 パルスでは波形のみを表示し、PWM 音は消えます。"));
+        b.add(new JLabel("  最終 1P は最高速側の固定行です。"));
         b.add(hitWidth);
-        JPanel box=new JPanel(new GridLayout(1,2,12,0));box.add(a);box.add(b);tabs.addTab("日立 3P",box);
+        JPanel box=new JPanel(new GridLayout(1,2,12,0));box.add(a);box.add(b);tabs.addTab("特殊パルス",box);
     }
-    void importFile(boolean ir){
-        JFileChooser dialog=new JFileChooser();
-        dialog.setDialogTitle(ir?"インパルス応答を開く":"走行音を開く");
-        dialog.setFileFilter(new javax.swing.filechooser.FileNameExtensionFilter("PCM WAV / OGG","wav","ogg"));
-        if(dialog.showOpenDialog(this)!=JFileChooser.APPROVE_OPTION)return;
-        final File f=dialog.getSelectedFile();final Config.Profile q=p();
+    void importIR(){
+        final File f=StudioFiles.choose(this,ProjectBar.studioDirectory(),"インパルス応答を開く",false,"","PCM WAV / OGG","wav","ogg");
+        if(f==null)return;
+        final Config.Profile q=p();
         projects.imports++;
         new SwingWorker<float[],Void>(){
-            protected float[] doInBackground()throws Exception{return Samples.load(f,ir);}
+            protected float[] doInBackground()throws Exception{return Samples.load(f,true);}
             protected void done(){projects.imports--;try{
                 float[] data=get();
-                if(ir){q.custom=new Response.Kernel(data);q.irName=f.getName();if(q.irMix==0)q.irMix=.25;}
-                else{q.clip=data;q.clipName=f.getName();q.reference="";q.clipOn=true;}
+                q.custom=new Response.Kernel(data);q.irName=f.getName();if(q.irMix==0)q.irMix=.25;
                 if(p()==q)loadControls();
             }catch(Exception ex){JOptionPane.showMessageDialog(Studio.this,"読込エラー　"+ex.getCause());}}
         }.execute();
     }
     final JCheckBox aux=new JCheckBox("RTM 標準の転動音・トンネル音・コンプレッサーも鳴らす");
-    final JCheckBox useBaked=new JCheckBox("生成した音声を使う（RTM の JS と同じ制御）");
+    final JCheckBox useBaked=new JCheckBox("生成したモーター音を使う（RTM の各音量は最大 100%）");
     final JButton unison=new JButton("JS 制御で重ねる");
     final JLabel[] decisions={new JLabel(),new JLabel(),new JLabel(),new JLabel()};
     final Drive preview=new Drive();
@@ -632,12 +554,12 @@ public final class Studio extends JPanel {
     final JComboBox<String> packKind=new JComboBox<>(new String[]{"モーターも MOD で合成","モーターは OGG で再生"});
     Easy easy;
     final KeyEventDispatcher arrows=e->{
-        if(!visual.isSelected()||!isShowing()||e.getID()!=java.awt.event.KeyEvent.KEY_PRESSED||e.getModifiersEx()!=0)return false;
+        if(StudioFiles.choosing()||!visual.isSelected()||!isShowing()||e.getID()!=java.awt.event.KeyEvent.KEY_PRESSED||e.getModifiersEx()!=0)return false;
         Window w=KeyboardFocusManager.getCurrentKeyboardFocusManager().getFocusedWindow();
         if(w==null||w!=screen&&w!=SwingUtilities.getWindowAncestor(this))return false;
         int code=e.getKeyCode();
         if(code!=java.awt.event.KeyEvent.VK_UP&&code!=java.awt.event.KeyEvent.VK_DOWN)return false;
-        if(KeyboardFocusManager.getCurrentKeyboardFocusManager().getFocusOwner() instanceof JTextField||profile.isPopupVisible()||notch.isPopupVisible())return false;
+        if(KeyboardFocusManager.getCurrentKeyboardFocusManager().getFocusOwner() instanceof JTextField||notch.isPopupVisible())return false;
         step(code==java.awt.event.KeyEvent.VK_UP?-1:1);return true;
     };
     public void addNotify(){super.addNotify();KeyboardFocusManager.getCurrentKeyboardFocusManager().addKeyEventDispatcher(arrows);}
@@ -662,7 +584,7 @@ public final class Studio extends JPanel {
         b.add(new JLabel("  OGG 方式は使用中の WAV 素材を優先します。"));
         b.add(new JLabel("  OGG 変換は FFmpeg を使用。未導入時は変換手順を同梱。"));
         b.add(new JLabel("  英小文字・数字・下線で車種ごとに識別名を付けます。"));
-        b.add(buildPack);b.add(jobLabel);cols.add(a);cols.add(b);tabs.addTab("RTM 出力",cols);
+        b.add(compatibility);b.add(buildPack);b.add(jobLabel);cols.add(a);cols.add(b);tabs.addTab("RTM 用パック",cols);
         useBaked.addActionListener(e->{if(changing)return;p().useLoops=useBaked.isSelected();
             if(p().baked())p().motorEnabled=true;packKind.setSelectedIndex(p().baked()?1:0);loadControls();refresh();});
         createBank.addActionListener(e->packageJob(0));openBank.addActionListener(e->packageJob(1));buildPack.addActionListener(e->packageJob(2));
@@ -673,6 +595,9 @@ public final class Studio extends JPanel {
         });
     }
     void packageJob(int action){
+        if(action==2&&p().advancedSpread()&&JOptionPane.showConfirmDialog(this,
+                "MOD 0.9.5 ではビブラート・区間内の拡散幅変化を再現できません。\n新しい設定を含めて出力しますか？",
+                "MOD との互換性",JOptionPane.YES_NO_OPTION)!=JOptionPane.YES_OPTION)return;
         final boolean pair=pairBank.isSelected();
         final boolean ogg=packKind.getSelectedIndex()==1,withAux=aux.isSelected();
         if(action==2&&!ogg&&p().baked()&&p().motorEnabled){
@@ -724,7 +649,7 @@ public final class Studio extends JPanel {
         ButtonGroup listener=new ButtonGroup();listener.add(cabin);listener.add(exterior);
         cabin.addActionListener(e->updatePlace());exterior.addActionListener(e->updatePlace());
         JPanel transport=row();
-        for(Component c:new Component[]{play,cycle,hold,new JLabel("ノッチ"),notch,cabin,exterior,pwmOn,rotOn,clipOn,profile})transport.add(c);
+        for(Component c:new Component[]{play,cycle,hold,new JLabel("ノッチ"),notch,cabin,exterior,pwmOn,rotOn})transport.add(c);
         JPanel selectors=new JPanel(new GridLayout(2,1));selectors.add(transport);
         JPanel modes=row();for(Component c:new Component[]{sync,phase3,full,one})modes.add(c);
         modes.add(new JLabel("  ｜  "));modes.add(badge);selectors.add(modes);top.add(selectors);
@@ -733,7 +658,7 @@ public final class Studio extends JPanel {
         number.setHorizontalAlignment(JTextField.RIGHT);speed.setMajorTickSpacing(100);speed.setPaintTicks(true);
         top.add(control,"South");add(top,"North");
         JPanel banks=new JPanel(new GridLayout(1,2,12,0));
-        JPanel a=section("駆動と試聴"),b=section("音響");
+        JPanel a=section("車両諸元と自動走行"),b=section("フィルター・車内外");
         slider(a,"加速度",.3,12,"km/h/s",()->p().accel,v->p().accel=v);
         slider(a,"減速度",.3,12,"km/h/s",()->p().decel,v->p().decel=v);
         slider(a,"電制終了",0,200,"km/h",()->p().brakeLow,v->p().brakeLow=v);
@@ -750,7 +675,12 @@ public final class Studio extends JPanel {
         slider(b,"車外ピーク",-12,12,"dB",()->p().peakDb,v->p().peakDb=v);
         slider(b,"残響",0,100,"%",()->p().reverb*100,v->p().reverb=v/100);
         slider(b,"コーラス",0,100,"%",()->p().chorus*100,v->p().chorus=v/100);
-        banks.add(a);banks.add(b);
+        slider(a,"自動最高速度",1,400,"km/h",()->p().autoTop,v->p().autoTop=v);
+        slider(a,"自動の惰行",0,60,"秒",()->p().coastSec,v->p().coastSec=v);
+        slider(a,"発進前の保持",0,5,"秒",()->p().startHoldSec,v->p().startHoldSec=v);
+        slider(a,"停車力行音",0,200,"%",()->p().startTone*100,v->p().startTone=v/100);
+        banks.add(a);banks.add(Dashboard.motion(this));
+        JPanel mixer=Dashboard.mixer(this,b);
         tabs.addTab("力行パターン",power);tabs.addTab("制動パターン",brake);tabs.addTab("車両・音響設定",banks);
         JPanel paths=new JPanel(new GridLayout(1,2,12,0));
         JPanel magnet=section("磁励音と筐体"),space=section("空間と試聴用の走行音");
@@ -808,33 +738,23 @@ public final class Studio extends JPanel {
         finish.add(stop);finish.add(place);tabs.addTab("停止音・車内外",finish);
         mix();rtm();detail();hitachiPanel();wnPanel();tdPanel();gearPanel();couplingPanel();resonancePanel();easy=new Easy(this);
         tabs.insertTab("かんたん",null,easy,"低速の音と切替速度から自動作成",0);
-        JPanel airTab=new JPanel(new GridLayout(1,2,12,0));
-        JPanel wind=section("非同期の磁励音"),sweep=section("速度に合わせて上がる音  ／  ヒューン");
-        slider(wind,"車外の増減",-18,15,"dB",()->p().asyncOut,v->p().asyncOut=v);
-        slider(wind,"車内の増減",-18,15,"dB",()->p().asyncIn,v->p().asyncIn=v);
-        slider(wind,"三菱の響き",0,100,"%",()->p().fanBand*100,v->p().fanBand=v/100);
-        slider(wind,"キャリアの3倍",0,200,"%",()->p().thirdBand*100,v->p().thirdBand=v/100);
-        wind.add(new JLabel("  拡散幅は力行・制動パターンの各区間で調整できます。"));
-        wind.add(new JLabel("  同期音、モーター、惰行時の音量はそのままです。"));
-        slider(sweep,"1回目・車外",0,200,"%",()->p().sweepOut*100,v->p().sweepOut=v/100);
-        slider(sweep,"1回目・車内",0,200,"%",()->p().sweepIn*100,v->p().sweepIn=v/100);
-        slider(sweep,"1回目の次数",1,1600,"次",()->p().sweepOrder,v->p().sweepOrder=v);
-        slider(sweep,"1回目の終点",800,12000,"Hz",()->p().sweepEnd,v->p().sweepEnd=v);
-        slider(sweep,"2回目・車外",0,200,"%",()->p().lateOut*100,v->p().lateOut=v/100);
-        slider(sweep,"2回目・車内",0,200,"%",()->p().lateIn*100,v->p().lateIn=v/100);
-        sweep.add(new JLabel("  2回目は「質感・実録」のスロット次数に追従。"));
-        sweep.add(new JLabel("  電磁音モデル ON 時は従来の補助音を自動停止。"));
-        sweep.add(new JLabel("  C キーで車内・車外を切替。"));
-        airTab.add(wind);airTab.add(sweep);tabs.addTab("従来の非同期音",airTab);
+        // Reserved ID for the removed legacy async page.
+        tabs.addTab("",new JPanel());
         new StudioLayers(this);
         StudioHearing.add(this);
         new StudioOrders(this);
         new StudioModal(this);
         new StudioVehicle(this);
         new StudioSpace(this);
-        tabs.setSelectedIndex(0);tabs.addChangeListener(e->plot.repaint());
-        JPanel mid=new JPanel(new BorderLayout(0,5));
-        plot.setPreferredSize(new Dimension(980,86));mid.add(plot,"North");mid.add(tabs);
+        JPanel mid=new JPanel(new BorderLayout());
+        JPanel exports=new JPanel(new GridLayout(1,2,14,0));
+        JPanel soundExport=section("試聴用 WAV"),configExport=section("JSON 設定");
+        JButton open=new JButton("JSON 読込"),save=new JButton("JSON 書出"),reset=new JButton("先頭へ");
+        soundExport.add(new JLabel("  現在の聴点で自動走行を書き出します。"));soundExport.add(wav);
+        configExport.add(open);configExport.add(save);
+        exports.add(soundExport);exports.add(configExport);
+        JPanel exp=new JPanel(new BorderLayout());exports.setPreferredSize(new Dimension(860,135));exp.add(exports,"North");
+        tabs.build(mixer,exp);mid.add(tabs);
         stage.add(mid,"editor");stage.add(monitor,"scope");add(stage);
         visual.addActionListener(e->showMonitor(visual.isSelected()));
         visual.setToolTipText("F11 または計器をダブルクリックで全画面、Esc で戻る");
@@ -845,8 +765,7 @@ public final class Studio extends JPanel {
         sync.addActionListener(e->{p().sync=sync.isSelected();snapshot();refresh();});
         full.addActionListener(e->{p().fullElectric=full.isSelected();snapshot();refresh();});
         one.addActionListener(e->{p().includeOne=one.isSelected();snapshot();refresh();});
-        JButton open=new JButton("JSON 読込"),save=new JButton("JSON 書出"),reset=new JButton("先頭へ");
-        JPanel actions=row();actions.add(visual);for(JButton button:new JButton[]{reset,open,save,wav})actions.add(button);
+        JPanel actions=row();actions.add(visual);actions.add(reset);
         actions.add(state);add(actions,"South");
         profile.addActionListener(e->{if(!changing&&profile.getSelectedItem()!=null){cfg.defaultProfile=(String)profile.getSelectedItem();t=0;
             if(!cfg.profiles.containsKey(cfg.defaultProfile))
@@ -854,9 +773,11 @@ public final class Studio extends JPanel {
             packKind.setSelectedIndex(p().baked()?1:0);
             matchPreset();
             loadControls();refresh();}});
-        play.addActionListener(e->{playing=!playing;last=System.nanoTime();play.setText(playing?"停止":"再生");if(!playing)audio.send(NONE);refresh();});
-        reset.addActionListener(e->{t=velocity=0;last=System.nanoTime();notch.setSelectedIndex(0);refresh();});
-        cycle.addActionListener(e->{if(cycle.isSelected())t=0;last=System.nanoTime();refresh();});
+        play.addActionListener(e->{
+            if(!playing&&cycle.isSelected()&&t>=arrival(current))t=0;
+            playing=!playing;last=System.nanoTime();play.setText(playing?"停止":"再生");if(!playing){stopRange();audio.send(NONE);}refresh();});
+        reset.addActionListener(e->{stopRange();t=velocity=0;last=System.nanoTime();notch.setSelectedIndex(0);refresh();});
+        cycle.addActionListener(e->{stopRange();if(cycle.isSelected())t=0;last=System.nanoTime();refresh();});
         speed.addChangeListener(e->{if(!updating&&!cycle.isSelected()){velocity=speed.getValue()/10.;if(!number.hasFocus())number.setText(Schedule.text(velocity));}});
         Runnable enter=()->{
             try{
@@ -876,29 +797,48 @@ public final class Studio extends JPanel {
         if(p.includeOne)return Math.min(400,Math.max(a,b)+3);
         double v=Math.min(a,b);return Math.max(0,v-Math.min(v*.1,p.sync?.95:p.fadeKmh+.2));
     }
-    static double length(Config.Profile p){return top(p)/p.accel;}
+    static double length(Config.Profile p){return p.standstill()+top(p)/p.accel;}
     static double coast(Config.Profile p){return p.driveRun()?p.coastSec:0;}
-    static double duration(Config.Profile p){return length(p)+coast(p)+top(p)/p.decel+.4;}
+    static double arrival(Config.Profile p){return length(p)+coast(p)+top(p)/p.decel;}
+    static double duration(Config.Profile p){return arrival(p)+.4;}
     static double velocity(Config.Profile p,double t){
-        return Math.max(0,Math.min(p.accel*t,top(p)-p.decel*Math.max(0,t-length(p)-coast(p))));
+        return Math.max(0,Math.min(p.accel*Math.max(0,t-p.standstill()),top(p)-p.decel*Math.max(0,t-length(p)-coast(p))));
     }
     static int control(Config.Profile p,double t){return t<length(p)?5:t<length(p)+coast(p)?0:-7;}
     static double advance(Config.Profile p,double v,int n,double dt){
         double rate=n>0?p.accel*n/5.:n==0?-.055:-p.decel*(-n)/7.;
         return clamp(v+rate*dt,0,400);
     }
+    double holdTime;
+    boolean starting;
     void refresh(){
         long now=System.nanoTime();double dt=Math.min(.15,(now-last)*1e-9);last=now;
         boolean auto=cycle.isSelected();speed.setEnabled(!auto);notch.setEnabled(!auto);number.setEnabled(!auto);hold.setEnabled(!auto);
         if(auto){
-            if(playing)t=(t+dt)%duration(current);
-            velocity=velocity(current,t);
-            int index=5-control(current,t);
+            double end=arrival(current);
+            if(playing)t=Math.min(end,t+dt);
+            boolean arrived=t>=end;
+            if(playing&&arrived){
+                playing=false;play.setText("再生");audio.send(NONE);
+            }
+            velocity=arrived?0:velocity(current,t);
+            int index=arrived?5:5-control(current,t);
             if(index!=notch.getSelectedIndex())notch.setSelectedIndex(index);
         }
         int n=5-notch.getSelectedIndex();
-        if(!auto&&playing&&!hold.isSelected()&&!speed.getValueIsAdjusting()&&!number.hasFocus())
-            velocity=advance(current,velocity,n,dt);
+        if(rangeDirection!=0&&(auto||hold.isSelected()||speed.getValueIsAdjusting()||n!=(rangeDirection>0?5:-7)))stopRange();
+        boolean manual=!auto&&playing&&!hold.isSelected()&&!speed.getValueIsAdjusting()&&!number.hasFocus();
+        if(!auto&&playing&&hold.isSelected()&&n>0&&velocity==0){starting=true;holdTime=0;}
+        else if(!manual||n<=0||velocity>0||rangeDirection!=0){starting=false;holdTime=0;}
+        else if(!starting){starting=true;holdTime=current.standstill();}
+        if(manual){
+            double wait=Math.min(holdTime,dt);holdTime-=wait;
+            velocity=advance(current,velocity,n,dt-wait);
+        }
+        if(rangeDirection!=0&&playing&&rangeDirection*(velocity-rangeEnd)>=0){
+            if(loopRange)velocity=rangeStart;
+            else{velocity=rangeEnd;playing=false;play.setText("再生");stopRange();audio.send(NONE);}
+        }
         updating=true;
         if(speed.getMaximum()<velocity*10)speed.setMaximum(Math.min(4000,100+(int)(velocity*10)));
         if(!speed.getValueIsAdjusting())speed.setValue((int)Math.round(velocity*10));
@@ -906,7 +846,7 @@ public final class Studio extends JPanel {
         if(!number.hasFocus())number.setText(Schedule.text(Math.round(velocity*100)/100.));
         double v=velocity,carrier=current.carrierDisplay(v,n);
         if(!visual.isSelected())decisions(v,n);else preview.reset();
-        if(tabs.getSelectedIndex()==12){
+        if(tabs.getSelectedIndex()==1||tabs.getSelectedIndex()==2){
             int mode=current.pulses(v,n);double freq=current.freq(v,n),m=current.interpolate(v,n,true);
             hitStatus.setText(n==0?"  惰行":String.format(Locale.ROOT,"  %s   /   %.2f Hz    電圧 %.1f %%",current.modeLabel(v,n),freq,m*100));
             double deg=Hitachi.width(current,mode,freq,m)*360;
@@ -952,16 +892,17 @@ public final class Studio extends JPanel {
         if(playing)audio.send(new Input[]{new Input(1,current,v,n,cfg.master,0,cabin.isSelected())});
         state.setText(playing&&!audio.error.isEmpty()?"出力エラー":(playing?"再生中":"停止中")+"  /  "+(cabin.isSelected()?"車内":"車外")+"  /  "+(auto?"自動":hold.isSelected()?"定速":"手動")+(current.modal.enabled?"   •   共通 PWM":"   •   48 kHz"));
         state.setToolTipText(audio.error);
+        if(rangeDirection!=0&&audio.error.isEmpty())state.setText((loopRange?"ループ":"区間試聴")+"   "+Schedule.fmt(rangeStart)+" → "+Schedule.fmt(rangeEnd)+" km/h");
+        if(compareExterior.isSelected()&&exterior.isSelected()&&audio.error.isEmpty())state.setText(state.getText()+"  ／  車外比較中");
         if(visual.isSelected()&&audio.error.isEmpty())state.setText("↑ ブレーキ　↓ 力行　／　"+(auto?"自動":"手動"));
         if(visual.isSelected())monitor.update(current,cfg.defaultProfile,v,n,cabin.isSelected(),playing&&audio.error.isEmpty());
-        else plot.repaint();
+        else redrawPlot();
         if(fullView!=null)fullView.repaint();
     }
     File choose(boolean save,String filename){
-        JFileChooser d=new JFileChooser();d.setSelectedFile(new File(filename));
-        int result=save?d.showSaveDialog(this):d.showOpenDialog(this);
-        if(result!=JFileChooser.APPROVE_OPTION)return null;
-        File f=d.getSelectedFile();
+        String ext=filename.substring(filename.lastIndexOf('.')+1);
+        File f=StudioFiles.choose(this,ProjectBar.studioDirectory(),save?"書き出し":"読み込み",save,save?filename:"",ext.toUpperCase(Locale.ROOT),ext);
+        if(f==null)return null;
         if(save&&!f.getName().toLowerCase(Locale.ROOT).endsWith(filename.substring(filename.lastIndexOf('.'))))f=new File(f+filename.substring(filename.lastIndexOf('.')));
         if(save&&f.exists()&&JOptionPane.showConfirmDialog(this,"上書きしますか？","保存",JOptionPane.YES_NO_OPTION)!=0)return null;
         return f;
@@ -977,7 +918,8 @@ public final class Studio extends JPanel {
         catch(Exception ex){JOptionPane.showMessageDialog(this,ex.toString());}
     }
     void export(){
-        final File f=choose(true,cfg.defaultProfile.replaceAll("[^a-zA-Z0-9_-]","_")+".wav");if(f==null)return;
+        String name=projects.file==null?cfg.defaultProfile.replaceAll("[^a-zA-Z0-9_-]","_"):projects.file.getName().replaceFirst("(?i)[.](vse|rtm)studio$","");
+        final File f=choose(true,name+(compareExterior.isSelected()&&exterior.isSelected()?"_ABoff":"")+".wav");if(f==null)return;
         final Config.Profile p=current;final boolean inside=cabin.isSelected();final double gain=cfg.master;
         wav.setEnabled(false);
         new SwingWorker<Void,Void>(){
@@ -994,7 +936,7 @@ public final class Studio extends JPanel {
                 if(offset>=d.pcm.length){
                     if(block>=blocks)return -1;
                     double sec=block++*.01;
-                    d.render(new Input[]{new Input(1,p,velocity(p,sec),control(p,sec),gain,0,inside)});
+                    d.render(sec>=arrival(p)?NONE:new Input[]{new Input(1,p,velocity(p,sec),control(p,sec),gain,0,inside)});
                     offset=0;
                 }
                 int n=Math.min(len,d.pcm.length-offset);System.arraycopy(d.pcm,offset,b,start,n);offset+=n;return n;
@@ -1013,7 +955,7 @@ public final class Studio extends JPanel {
         SwingUtilities.invokeLater(()->{
             try{UIManager.setLookAndFeel(UIManager.getSystemLookAndFeelClassName());}catch(Exception ignored){}
             for(Object key:new ArrayList<Object>(UIManager.getDefaults().keySet()))
-                if(key.toString().endsWith(".font"))UIManager.put(key,new javax.swing.plaf.FontUIResource("Dialog",Font.PLAIN,14));
+                if(key.toString().endsWith(".font"))UIManager.put(key,new javax.swing.plaf.FontUIResource(File.separatorChar=='\\'?"Meiryo UI":"Dialog",Font.PLAIN,14));
             Studio s=new Studio();
             if(args.length>0){
                 try{
@@ -1023,8 +965,9 @@ public final class Studio extends JPanel {
                     JOptionPane.showMessageDialog(s,"プロジェクトを開けませんでした。\n"+error,"RTM-VSE Studio",JOptionPane.ERROR_MESSAGE);
                 }
             }
-            JFrame window=new JFrame("RTM-VSE Studio   /   0.9.5");window.setDefaultCloseOperation(JFrame.DO_NOTHING_ON_CLOSE);
+            JFrame window=new JFrame("RTM-VSE Studio   /   0.10.2-fix1");window.setDefaultCloseOperation(JFrame.DO_NOTHING_ON_CLOSE);
             window.addWindowListener(new java.awt.event.WindowAdapter(){public void windowClosing(java.awt.event.WindowEvent e){
+                if(StudioFiles.cancelForClose())return;
                 if(!s.projects.busy&&s.projects.replaceOK()){s.clock.stop();s.audio.send(NONE);window.dispose();System.exit(0);}
             }});
             JScrollPane scroll=new JScrollPane(s);scroll.setBorder(null);scroll.getVerticalScrollBar().setUnitIncrement(18);

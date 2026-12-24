@@ -109,6 +109,8 @@ final class Easy extends JPanel {
         oldMP=p.mitsuPower;oldMB=p.mitsuBrake;
         oldDip=p.dipolar;oldLevel=p.threeLevel;
         changed=p;a=copy(p.power);b=copy(p.brake);oldSync=p.sync;oldPwm=p.pwmEnabled;
+        if(power!=null)for(Stage r:power)r.automatic();
+        if(brake!=null)for(Stage r:brake)r.automatic();
         if(power!=null)p.power=power;
         if(brake!=null)p.brake=brake;
         boolean mits=sound.getSelectedIndex()==5;

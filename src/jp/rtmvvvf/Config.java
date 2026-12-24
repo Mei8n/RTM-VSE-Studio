@@ -21,6 +21,14 @@ final class Config {
     static final class Stage {
         double from,gain=1,hzA=400,hzB=400,spread,intervalMs=6,mA=.1,mB=.8;
         double bend=0;
+        // Defaults keep pre-0.10 projects fixed at their authored endpoints.
+        boolean autoA,autoB;
+        double spreadEnd=-1, vibratoShare=0, rateA=8,rateB=8;
+        int wave=0;
+        double widthB(){return spreadEnd<0?spread:spreadEnd;}
+        double width(double t){return spread+(widthB()-spread)*t;}
+        double rate(double t){return rateA+(rateB-rateA)*t;}
+        void automatic(){autoA=autoB=true;}
         int mode;
         Stage(){}
         Stage(double v,int pulse,double volume,double a,double b){from=v;mode=pulse;gain=volume;mA=a;mB=b;}
@@ -30,7 +38,9 @@ final class Config {
             if(mode!=WIDE&&!h3(mode)&&mode!=H1)checkRange(mode,0,999);
             checkRange(hzA,30,12000);checkRange(hzB,30,12000);
             checkRange(spread,0,5000);checkRange(intervalMs,0,500);
-            if(mode==0 && spread>=Math.min(hzA,hzB))throw new IllegalArgumentException("拡散幅はキャリア周波数より小さくしてください");
+            if(spreadEnd!=-1)checkRange(spreadEnd,0,5000);
+            checkRange(wave,0,1);checkRange(vibratoShare,0,1);checkRange(rateA,.01,1000);checkRange(rateB,.01,1000);
+            if(mode==0 && (spread>=hzA||widthB()>=hzB))throw new IllegalArgumentException("拡散幅はキャリア周波数より小さくしてください");
             checkRange(mA,0,1);checkRange(mB,0,1);
         }
     }
@@ -95,15 +105,17 @@ final class Config {
         boolean dipolar=false;double h3Degrees=9,h3Millis=.5;
         boolean detail=true,hq=false;
         double slots=44,blades=9,slotLevel=.62,fanTone=.3,texture=.68,ripple=.010,lagMs=125;
+        // Inert legacy project fields. Keep original attachments on save.
         double jointVol=.46,cpVol=.34,jointM=25;
         transient float[] joint,cp;
         transient String jointName="",cpName="";
         transient boolean cpTest;
-        double pwmGain=1,motorGain=.80,autoTop=110,coastSec=2;
+        void standardLevels(){pwmGain=motorGain=2;motorLift=.65;}
+        double pwmGain=1,motorGain=.80,motorLift=.28,autoTop=110,coastSec=2;
         double lowOrder=4,lowGain=.9,highOrder=46,highGain=.5,detune=.6,meshGain=.8,airGain=.8,resHz=420,rise=32;
         double harmonic=6,extraGain=.1;
         boolean motorOn(){return motorEnabled&&(motor!=Motor.Kind.OFF||baked())&&motorGain>0;}
-        boolean driveRun(){return motor!=Motor.Kind.OFF||hasLoop()||baked();}
+        boolean driveRun(){return motor!=Motor.Kind.OFF||baked();}
         double shaft(double speed){return speed*reduction()/(3.6*Math.PI*wheelM);}
         void gears(int pinion,int bull,double mm){
             checkRange(pinion,5,80);checkRange(mm,400,1600);
@@ -158,6 +170,9 @@ final class Config {
             return stopRamp==0?1:Dsp.clamp((stopKmh-v)/Math.min(stopRamp,stopKmh),0,1);
         }
         double accel=2.7,decel=3.5;
+        // Optional Studio standstill with positive torque. Zero keeps older projects unchanged.
+        double startHoldSec=0,startTone=0;
+        double standstill(){return pwmEnabled && power!=null && power.length>0 && power[0].mode==0?startHoldSec:0;}
         boolean includeOne=false;
         Stage[] power,brake;
         Stage[] rows(int n){return n<0?brake:power;}
@@ -181,6 +196,10 @@ final class Config {
             int i=index(v,n);Stage[] a=rows(n);Stage s=a[i];
             double r=i+1<a.length?Dsp.clamp((v-s.from)/(a[i+1].from-s.from),0,1):0;
             if(!modulation&&s.mode==0)r+=s.bend*r*(1-r);
+            if(modulation&&s.autoA&&s.autoB&&i+1<a.length){
+                double base=baseSpeed(n);
+                if(s.from<base&&base<a[i+1].from)r=Dsp.clamp((v-s.from)/(base-s.from),0,1);
+            }
             return modulation?s.mA+(s.mB-s.mA)*r:s.hzA+(s.hzB-s.hzA)*r;
         }
         double freq(double kmh,int n){
@@ -193,7 +212,45 @@ final class Config {
             double fc=interpolate(v,n,false);
             return fc+(stopHz-fc)*stopWeight(v,n);
         }
-        double spread(double v,int n){return at(v,n).spread*(1-stopWeight(v,n));}
+        double progress(double v,int n){
+            int i=index(v,n);Stage[] a=rows(n);
+            if(i+1>=a.length)return 0;
+            double t=Dsp.clamp((v-a[i].from)/(a[i+1].from-a[i].from),0,1);
+            return t+a[i].bend*t*(1-t);
+        }
+        double spread(double v,int n){return at(v,n).width(progress(v,n))*(1-stopWeight(v,n));}
+
+        // V/f estimate at full notch. Store the results in mA/mB for the existing MOD.
+        double basePower,baseBrake,boostPower=.065,boostBrake=.02;
+        boolean advancedSpread(){
+            for(Stage[] list:new Stage[][]{power,brake})for(Stage s:list)
+                if(s.mode==0&&(s.widthB()!=s.spread||s.spread>0&&s.vibratoShare>0))return true;
+            return false;
+        }
+        double baseSpeed(int dir){
+            double set=dir>0?basePower:baseBrake;
+            if(set>0)return set;
+            Stage[] stages=rows(dir);
+            return stages[stages.length-1].from;
+        }
+        double voltage(double v,int dir){
+            int n=dir>0?5:-7;
+            double base=baseSpeed(dir),boost=dir>0?boostPower:boostBrake;
+            if(v>=base)return 1;
+            double f=freq(v,n),ref=Math.max(.01,freq(base,n));
+            double r=Math.min(1,f/ref);
+            return Math.min(1, r+boost*(1-r)*(1-r));
+        }
+        void recalc(){
+            for(int n:new int[]{5,-7}){
+                Stage[] a=rows(n);
+                for(int i=0;i<a.length;i++){
+                    Stage s=a[i]; boolean last=i+1==a.length;
+                    if(s.autoA)s.mA=voltage(s.from,n);
+                    if(s.autoB)s.mB=last?s.mA:voltage(a[i+1].from,n);
+                }
+            }
+        }
         double carrierDisplay(double v,int n){
             int m=pulses(v,n);return m==0?carrier(v,n):m<2?0:m*freq(v,n);
         }
@@ -263,17 +320,18 @@ final class Config {
             checkRange(addStart,0,400);checkRange(addEnd,0,400);checkRange(addFade,.1,100);
             checkRange(irMix,0,1);checkRange(preMs,0,75);checkRange(even,0,1);
             checkRange(notchHz,50,16000);checkRange(notchDb,-36,0);checkRange(notchQ,.2,30);
-            checkRange(pwmGain,0,2);checkRange(motorGain,0,2);
+            checkRange(pwmGain,0,3);checkRange(motorGain,0,3);checkRange(motorLift,0,2);
             checkRange(lowOrder,1,50);checkRange(highOrder,1,80);checkRange(harmonic,1,100);
             checkRange(lowGain,0,2.5);checkRange(highGain,0,3);checkRange(extraGain,0,2);
             checkRange(detune,0,2);checkRange(meshGain,0,2);checkRange(airGain,0,2);
             checkRange(rise,0,200);checkRange(resHz,100,6000);checkRange(autoTop,1,400);
             checkRange(coastSec,0,60);checkRange(clipKmh,1,400);checkRange(clipGain,0,2);
             validate(power);validate(brake);
+            checkRange(basePower,0,400);checkRange(baseBrake,0,400);checkRange(boostPower,0,1);checkRange(boostBrake,0,1);
             checkRange(fadeKmh,.01,100);checkRange(brakeLow,0,200);
             checkRange(wheelM,.4,1.6);checkRange(ratio,1,12);checkRange(poles,2,10);
             if(poles%2!=0)throw new IllegalArgumentException("極数は偶数で指定してください");
-            checkRange(slipHz,0,15);checkRange(accel,.3,12);checkRange(decel,.3,12);
+            checkRange(startHoldSec,0,5);checkRange(startTone,0,2);checkRange(slipHz,0,15);checkRange(accel,.3,12);checkRange(decel,.3,12);
             checkRange(airCut,500,12000);checkRange(airTop,800,18000);
             checkRange(airPresence,-9,9);checkRange(airHz,500,9000);
             checkRange(outsideLP,500,18000);checkRange(cabinLP,250,10000);checkRange(floorHz,120,2200);
